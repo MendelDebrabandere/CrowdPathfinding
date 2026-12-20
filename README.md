@@ -230,16 +230,18 @@ On Linux, install raylib's dependencies first:
 
 | Input | Action |
 | --- | --- |
-| Left mouse | Draw walls |
-| Right mouse | Erase walls |
+| Left drag | Draw walls |
+| Right drag | Erase walls |
 | `Shift` + drag | Place (left) or clear (right) a whole box of walls |
-| `[` / `]` | Smaller / bigger brush |
-| `M` or `1`–`6` | Switch starter map (`Shift`+`M` goes back) |
-| `G` | Move the goal to the cursor |
-| `A` | Add agents at the cursor (hold for more) |
+| `Ctrl` + wheel | Brush size |
+| Wheel | Zoom |
+| Middle drag, or `Space` + drag | Pan |
+| Double-click | Move the goal there |
+| Hold `A` | Spray agents at the cursor |
 | `C` | Clear all agents |
+| `P` | Pause |
 | `Tab` | Switch view: agents, heat map, flow field, sectors and portals |
-| Mouse wheel / middle mouse | Zoom / pan |
+| `M` or `1`–`6` | Switch starter map (`Shift`+`M` goes back) |
 
 There are six starter maps in `assets/maps`: Caverns, Open field, Bottleneck, City, Maze and an
 Empty one to draw your own. Maps are PNG images, one pixel per cell: black (or blue) is a wall, red

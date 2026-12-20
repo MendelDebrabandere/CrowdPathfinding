@@ -3,10 +3,10 @@
 // Draw walls, move the goal and watch thousands of agents reroute.
 // Usage: viewer [map.png]   (starter maps live in assets/maps)
 //
-// Controls: left mouse draws walls, right mouse erases (hold Shift to drag a
-// box), [ and ] change the brush size, M switches map, G moves the goal,
-// A adds agents, C clears them, Tab switches the view, wheel zooms,
-// middle mouse pans.
+// Controls: left drag draws walls, right drag erases (hold Shift to drag a
+// box), Ctrl + wheel changes the brush size, wheel zooms, middle drag or
+// Space + drag pans, double-click moves the goal, holding A sprays agents,
+// C clears them, P pauses, Tab switches the view, M or 1-6 switch map.
 #include "Map.h"
 
 #include "crowdpath/Crowd.h"
@@ -86,6 +86,15 @@ struct App {
     bool boxDragging = false;
     bool boxErase = false;
     Cell boxStart{};
+    bool paused = false;
+
+    // The cells changed by the current paint stroke and their old costs, so
+    // the stroke of the first click of a double-click can be undone.
+    std::vector<std::pair<int, std::uint8_t>> stroke;
+    bool strokeMoved = false;  // the stroke covered more than the cell it started in
+    Cell strokeStart{};
+    double lastPressTime = -1.0;
+    bool ignoreUntilRelease = false;
 
     Texture2D mapTexture{};
     Texture2D heatTexture{};
@@ -206,7 +215,9 @@ void SetCell(App& app, Cell c, std::uint8_t cost)
         return;
     if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
         return;
-    app.grid.SetCost(c, cost);
+    const std::uint8_t old = app.grid.Cost(c);
+    if (app.grid.SetCost(c, cost))
+        app.stroke.push_back({app.grid.Index(c), old});
 }
 
 // The square of cells the brush covers when centred on `c`.
@@ -246,28 +257,59 @@ void BoxBounds(Cell a, Cell b, Cell& min, Cell& max)
 void HandleInput(App& app)
 {
     const Vec2 mouse = FromRl(GetScreenToWorld2D(GetMousePosition(), app.camera));
+    const Cell mouseCell = Grid::CellAt(mouse);
+    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    const bool space = IsKeyDown(KEY_SPACE);
 
-    // Camera: middle mouse drag pans, wheel zooms at the cursor.
-    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
+    // Camera: middle drag (or Space + left drag) pans, the wheel zooms at the
+    // cursor. Ctrl + wheel changes the brush size instead.
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || (space && IsMouseButtonDown(MOUSE_BUTTON_LEFT))) {
         const Vector2 delta = GetMouseDelta();
         app.camera.target.x -= delta.x / app.camera.zoom;
         app.camera.target.y -= delta.y / app.camera.zoom;
     }
     if (const float wheel = GetMouseWheelMove(); wheel != 0.f) {
-        app.camera.offset = GetMousePosition();
-        app.camera.target = ToRl(mouse);
-        app.camera.zoom = std::clamp(app.camera.zoom * std::pow(1.15f, wheel), 0.5f, 80.f);
+        if (ctrl) {
+            app.brush = std::clamp(app.brush + (wheel > 0.f ? 1 : -1), 1, 12);
+        } else {
+            app.camera.offset = GetMousePosition();
+            app.camera.target = ToRl(mouse);
+            app.camera.zoom = std::clamp(app.camera.zoom * std::pow(1.15f, wheel), 0.5f, 80.f);
+        }
     }
 
-    // Walls: left mouse draws, right mouse erases. With Shift held, dragging
+    // Double-click: move the goal there. The first click of the pair already
+    // painted a wall, so that stroke is undone first.
+    if (!space && !shift && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        const double now = GetTime();
+        const bool doubleClick = now - app.lastPressTime < 0.35 && mouseCell == app.strokeStart && !app.strokeMoved;
+        if (doubleClick) {
+            for (auto it = app.stroke.rbegin(); it != app.stroke.rend(); ++it)
+                app.grid.SetCost(app.grid.CellAt(it->first), it->second);
+            if (app.grid.IsWalkable(mouseCell))
+                app.navigator->SetGoal(Grid::CellCenter(mouseCell));
+            app.ignoreUntilRelease = true;
+            app.lastPressTime = -1.0;
+        } else {
+            app.lastPressTime = now;
+        }
+        app.stroke.clear();
+        app.strokeMoved = false;
+        app.strokeStart = mouseCell;
+    }
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && mouseCell != app.strokeStart)
+        app.strokeMoved = true;
+
+    // Walls: left drag draws, right drag erases. With Shift held, dragging
     // places (or clears) a whole box at once when the button is released.
-    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    const Cell mouseCell = Grid::CellAt(mouse);
     if (shift && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
         app.boxDragging = true;
         app.boxErase = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
         app.boxStart = mouseCell;
     }
+    if (app.ignoreUntilRelease && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+        app.ignoreUntilRelease = false;
     if (app.boxDragging) {
         const bool released = app.boxErase ? IsMouseButtonReleased(MOUSE_BUTTON_RIGHT) : IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
         if (released) {
@@ -278,7 +320,7 @@ void HandleInput(App& app)
                     SetCell(app, {x, y}, app.boxErase ? Grid::kOpen : Grid::kWall);
             app.boxDragging = false;
         }
-    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space && !app.ignoreUntilRelease) {
         Paint(app, mouse, Grid::kWall);
     } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Paint(app, mouse, Grid::kOpen);
@@ -286,10 +328,6 @@ void HandleInput(App& app)
         app.hasLastPaint = false;
     }
 
-    if (IsKeyPressed(KEY_LEFT_BRACKET))
-        app.brush = std::max(1, app.brush - 1);
-    if (IsKeyPressed(KEY_RIGHT_BRACKET))
-        app.brush = std::min(12, app.brush + 1);
     if (IsKeyPressed(KEY_M)) {
         LoadMapAt(app, app.mapIndex + (shift ? -1 : 1));
         return;
@@ -300,12 +338,15 @@ void HandleInput(App& app)
             return;
         }
 
-    if (IsKeyPressed(KEY_G) && app.grid.IsWalkable(Grid::CellAt(mouse)))
-        app.navigator->SetGoal(Grid::CellCenter(Grid::CellAt(mouse)));
-    if (IsKeyPressed(KEY_A) || IsKeyPressedRepeat(KEY_A))
-        app.crowd->AddCluster(mouse, 250, 4.f, static_cast<std::uint32_t>(GetTime() * 1000.0));
+    // Holding A sprays agents around the cursor (about 2,000 per second).
+    if (IsKeyDown(KEY_A) && app.grid.IsWalkable(mouseCell)) {
+        const int count = std::max(1, static_cast<int>(2000.f * GetFrameTime()));
+        app.crowd->AddCluster(mouse, count, 2.5f, static_cast<std::uint32_t>(GetTime() * 100000.0));
+    }
     if (IsKeyPressed(KEY_C))
         app.crowd->Clear();
+    if (IsKeyPressed(KEY_P))
+        app.paused = !app.paused;
     if (IsKeyPressed(KEY_TAB))
         app.view = static_cast<View>((static_cast<int>(app.view) + 1) % static_cast<int>(View::Count));
 }
@@ -428,7 +469,8 @@ void DrawHud(const App& app)
     // Top left: title, live numbers, map and brush.
     std::snprintf(buf, sizeof buf, "%d agents  \xC2\xB7  %d fps", app.crowd->Size(), GetFPS());
     char mapLine[128];
-    std::snprintf(mapLine, sizeof mapLine, "%s  \xC2\xB7  brush %d", app.mapName.c_str(), app.brush);
+    std::snprintf(mapLine, sizeof mapLine, "%s  \xC2\xB7  brush %d%s", app.mapName.c_str(), app.brush,
+                  app.paused ? "  \xC2\xB7  paused" : "");
     const Vector2 titleSize = MeasureTextEx(font, "Crowd Pathfinding", 26, 0);
     const Vector2 statsSize = MeasureTextEx(font, buf, 18, 0);
     const Vector2 mapSize = MeasureTextEx(font, mapLine, 18, 0);
@@ -440,7 +482,7 @@ void DrawHud(const App& app)
 
     // Bottom: the few controls there are, and the current view.
     std::snprintf(buf, sizeof buf,
-                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  Shift box  \xC2\xB7  [ ] brush  \xC2\xB7  M map  \xC2\xB7  G goal  \xC2\xB7  A agents  \xC2\xB7  C clear  \xC2\xB7  Tab: %s",
+                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  Shift box  \xC2\xB7  Ctrl+wheel brush  \xC2\xB7  Double-click goal  \xC2\xB7  Hold A agents  \xC2\xB7  C clear  \xC2\xB7  P pause  \xC2\xB7  M map  \xC2\xB7  Tab: %s",
                   ViewName(app.view));
     const Vector2 size = MeasureTextEx(font, buf, 18, 0);
     const float x = (GetScreenWidth() - size.x) / 2.f;
@@ -469,9 +511,11 @@ void Frame()
     App& app = g_App;
     HandleInput(app);
 
-    const float dt = std::min(GetFrameTime(), 1.f / 30.f);
-    app.navigator->Update(app.crowd->Positions(), app.crowd->Velocities());
-    app.crowd->Update(dt, *app.navigator);
+    if (!app.paused) {
+        const float dt = std::min(GetFrameTime(), 1.f / 30.f);
+        app.navigator->Update(app.crowd->Positions(), app.crowd->Velocities());
+        app.crowd->Update(dt, *app.navigator);
+    }
     UpdateTextures(app);
 
     BeginDrawing();
