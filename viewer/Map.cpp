@@ -28,14 +28,17 @@ std::optional<LoadedMap> LoadMap(const std::string& path, int sectorSize)
     if (image.data == nullptr)
         return std::nullopt;
 
-    LoadedMap map{NiceName(path), crowdpath::Grid(image.width, image.height, sectorSize), std::nullopt};
+    LoadedMap map{NiceName(path), crowdpath::Grid(image.width, image.height, sectorSize), std::nullopt, {}};
+    map.water.assign(static_cast<std::size_t>(image.width) * image.height, 0);
     Color* pixels = LoadImageColors(image);
     for (int y = 0; y < image.height; ++y) {
         for (int x = 0; x < image.width; ++x) {
             const Color c = pixels[y * image.width + x];
             std::uint8_t cost = crowdpath::Grid::kOpen;
-            if (c.r < 64 && c.g < 64) // black or blue
+            if (c.r < 64 && c.g < 64) { // black (rock) or blue (water)
                 cost = crowdpath::Grid::kWall;
+                map.water[y * image.width + x] = c.b > 128;
+            }
             else if (c.r > 192 && c.g < 64 && c.b < 64) // red
                 cost = 4;
             else if (c.g > 192 && c.r < 64 && c.b < 64) // green

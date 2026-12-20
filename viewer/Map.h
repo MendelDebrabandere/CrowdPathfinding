@@ -2,6 +2,7 @@
 
 #include "crowdpath/Grid.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,10 +11,11 @@ struct LoadedMap {
     std::string name; // from the file name, e.g. "3-bottleneck.png" -> "Bottleneck"
     crowdpath::Grid grid;
     std::optional<crowdpath::Cell> goal; // the green pixel, if there is one
+    std::vector<std::uint8_t> water;     // per cell: 1 for walls drawn as water (blue pixels)
 };
 
-// Loads a map image, one pixel per cell: dark or blue pixels are walls, red
-// pixels are rough terrain, a green pixel marks the starting goal, and
+// Loads a map image, one pixel per cell: dark pixels are rock and blue pixels
+// water (both are walls), red pixels are rough terrain, a green pixel marks the starting goal, and
 // everything else is open ground.
 std::optional<LoadedMap> LoadMap(const std::string& path, int sectorSize = 10);
 
