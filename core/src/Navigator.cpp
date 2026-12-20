@@ -256,10 +256,12 @@ void Navigator::FindBottlenecks()
     m_OpeningWidth.assign(cells, wide);
     m_Steps.assign(cells, 0);
     for (int i : m_Field.Order()) {
+        const Cell c = m_Grid.CellAt(i);
+        if (!m_Grid.IsWalkable(c))
+            continue; // a wall was just drawn here; the field catches up this frame
         const int down = LowestNeighbour(i);
         if (down < 0)
             continue; // the goal
-        const Cell c = m_Grid.CellAt(i);
         // The opening is measured across the walking direction, from wall to
         // wall. All lanes through one opening share it: it is named by the
         // first cell of that cross-section, so they line up in one queue.
