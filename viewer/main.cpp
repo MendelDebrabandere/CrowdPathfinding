@@ -81,6 +81,7 @@ struct App {
 
     Texture2D mapTexture{};
     Texture2D heatTexture{};
+    Texture2D agentTexture{}; // a soft white disc, tinted per agent
     std::uint64_t mapTextureRevision = 0;
     std::uint64_t heatTextureRevision = 0;
     std::vector<Color> pixels;
@@ -308,11 +309,15 @@ void DrawWorld(const App& app)
     const auto& velocities = app.crowd->Velocities();
     const float radius = app.crowd->Settings().radius;
     const float maxSpeed = app.crowd->Settings().maxSpeed;
+    // One textured quad per agent (2 triangles) instead of a 36-triangle
+    // circle: much cheaper with tens of thousands of agents.
+    const Rectangle agentSrc{0, 0, float(app.agentTexture.width), float(app.agentTexture.height)};
     for (std::size_t i = 0; i < positions.size(); ++i) {
         const float t = std::clamp(velocities[i].Length() / maxSpeed, 0.f, 1.f);
         const Color c{static_cast<unsigned char>(70 + 185 * t), static_cast<unsigned char>(150 + 30 * t),
                       static_cast<unsigned char>(255 - 200 * t), 255};
-        DrawCircleV(ToRl(positions[i]), radius, c);
+        const Rectangle dst{positions[i].x - radius, positions[i].y - radius, 2.f * radius, 2.f * radius};
+        DrawTexturePro(app.agentTexture, agentSrc, dst, {0, 0}, 0.f, c);
     }
 
     // Goal marker.
@@ -404,6 +409,19 @@ int main(int argc, char** argv)
         g_App.font = GetFontDefault();
     SetTextureFilter(g_App.font.texture, TEXTURE_FILTER_BILINEAR);
 
+    // Agent sprite: a white disc with a soft edge, smoothed by bilinear filtering.
+    Image disc = GenImageColor(32, 32, BLANK);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            const float d = std::sqrt((x - 15.5f) * (x - 15.5f) + (y - 15.5f) * (y - 15.5f));
+            const float a = std::clamp(16.f - d, 0.f, 1.f);
+            ImageDrawPixel(&disc, x, y, Color{255, 255, 255, static_cast<unsigned char>(a * 255)});
+        }
+    g_App.agentTexture = LoadTextureFromImage(disc);
+    UnloadImage(disc);
+    GenTextureMipmaps(&g_App.agentTexture);
+    SetTextureFilter(g_App.agentTexture, TEXTURE_FILTER_TRILINEAR);
+
     g_App.mapPath = argc > 1 ? argv[1] : FindAsset("assets/map.png");
     LoadDefaultMap(g_App);
     SpawnScattered(g_App, 3000);
@@ -420,6 +438,7 @@ int main(int argc, char** argv)
     UnloadTexture(g_App.mapTexture);
     UnloadTexture(g_App.heatTexture);
     UnloadFont(g_App.font);
+    UnloadTexture(g_App.agentTexture);
     CloseWindow();
     return 0;
 }
