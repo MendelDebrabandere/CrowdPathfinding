@@ -102,9 +102,9 @@ counting sort.
 The shortest route isn't always the fastest. When everyone heads for one narrow gap, agents at the
 back are better off taking a detour.
 
-<p align="center"><img src="docs/queues.gif" width="640" alt="Top: 800 agents all queue for a one-cell gap. Bottom: with queues, the back of the crowd takes the wide opening and everyone is through about twice as fast"></p>
+<p align="center"><img src="docs/queues.gif" width="640" alt="Top: 800 agents all queue for a one-cell gap. Bottom: with queues, the back of the crowd takes the wide opening and 90% are through three times as fast"></p>
 
-*Top: shortest path only, 90% through after 20 s. Bottom: with queues, 10 s.*
+*Top: shortest path only, 570 of 800 through after 20 s (90% after 31 s). Bottom: with queues, 90% through after 10 s.*
 
 The navigator estimates each agent's wait and adds it to the heat field as extra distance:
 
