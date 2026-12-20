@@ -9,7 +9,7 @@ option(CROWDPATH_BUILD_VIEWER "Build the interactive raylib viewer" ON)
 option(CROWDPATH_BUILD_TESTS "Build the unit tests" ON)
 option(CROWDPATH_BUILD_BENCH "Build the benchmark" ON)
 
-# Put every executable in one folder so the viewer finds its assets next to it.
+# Put every executable in one folder.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 foreach(config ${CMAKE_CONFIGURATION_TYPES})
     string(TOUPPER ${config} CONFIG)
@@ -46,13 +46,11 @@ if(CROWDPATH_BUILD_VIEWER)
     if(WIN32 AND NOT MSVC)
         target_link_libraries(viewer PRIVATE winmm)
     endif()
-    # Copy the assets next to the viewer on every build (not only when the
-    # viewer itself is rebuilt), replacing the old copy so removed maps go too.
-    add_custom_target(viewer_assets ALL
-        COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:viewer>/assets
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:viewer>/assets
-        COMMENT "Copying viewer assets")
-    add_dependencies(viewer viewer_assets)
+    # The viewer reads maps and fonts straight from the source tree, so edits to a
+    # map show up on the next run without a rebuild or a copy step.
+    target_compile_definitions(viewer PRIVATE CROWDPATH_SOURCE_DIR="${CMAKE_SOURCE_DIR}/")
+    install(TARGETS viewer RUNTIME DESTINATION .)
+    install(DIRECTORY assets DESTINATION .)
     if(EMSCRIPTEN)
         set_target_properties(viewer PROPERTIES SUFFIX ".html")
         target_link_options(viewer PRIVATE -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 --preload-file ${CMAKE_SOURCE_DIR}/assets@assets)

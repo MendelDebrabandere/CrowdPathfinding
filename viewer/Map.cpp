@@ -64,6 +64,11 @@ std::vector<std::string> FindStarterMaps()
 
 std::string FindAsset(const std::string& relativePath)
 {
+#ifdef CROWDPATH_SOURCE_DIR
+    const std::string inSource = std::string(CROWDPATH_SOURCE_DIR) + relativePath;
+    if (FileExists(inSource.c_str()) || DirectoryExists(inSource.c_str()))
+        return inSource;
+#endif
     const std::string nextToExe = std::string(GetApplicationDirectory()) + relativePath;
     if (FileExists(nextToExe.c_str()) || DirectoryExists(nextToExe.c_str()))
         return nextToExe;
