@@ -1,9 +1,10 @@
 // Interactive viewer for the crowd pathfinding library.
 //
 // Draw walls, move the goal and watch thousands of agents reroute.
-// Usage: viewer [map.png]
+// Usage: viewer [map.png]   (starter maps live in assets/maps)
 //
-// Controls: left mouse draws walls, right mouse erases, G moves the goal,
+// Controls: left mouse draws walls, right mouse erases (hold Shift to drag a
+// box), [ and ] change the brush size, M switches map, G moves the goal,
 // A adds agents, C clears them, Tab switches the view, wheel zooms,
 // middle mouse pans.
 #include "Map.h"
@@ -30,7 +31,8 @@ namespace {
 // ---- Palette ---------------------------------------------------------------
 constexpr Color kBackground{14, 17, 24, 255};
 constexpr Color kOpen{30, 35, 48, 255};
-constexpr Color kWall{200, 205, 215, 255};
+constexpr Color kWall{128, 136, 154, 255};
+constexpr Color kWallEdge{176, 184, 200, 255};
 constexpr Color kRough{92, 70, 50, 255};
 constexpr Color kSectorLine{255, 255, 255, 28};
 constexpr Color kPortal{80, 200, 255, 255};
@@ -69,7 +71,9 @@ const char* ViewName(View v)
 }
 
 struct App {
-    std::string mapPath;
+    std::vector<std::string> maps; // starter maps (and the one given on the command line)
+    int mapIndex = 0;
+    std::string mapName;
     Grid grid{1, 1};
     Navigator* navigator = nullptr;
     Crowd* crowd = nullptr;
@@ -78,6 +82,10 @@ struct App {
     Font font{};
     bool hasLastPaint = false;
     Cell lastPaint{};
+    int brush = 2;          // brush width in cells
+    bool boxDragging = false;
+    bool boxErase = false;
+    Cell boxStart{};
 
     Texture2D mapTexture{};
     Texture2D heatTexture{};
@@ -85,7 +93,6 @@ struct App {
     std::uint64_t mapTextureRevision = 0;
     std::uint64_t heatTextureRevision = 0;
     std::vector<Color> pixels;
-    std::vector<std::uint8_t> outside;
 };
 
 App g_App;
@@ -100,30 +107,35 @@ void FitCamera(App& app)
     app.camera.rotation = 0.f;
 }
 
-void RecreateWorld(App& app, Grid grid, std::vector<std::uint8_t> outside)
+void SpawnScattered(App& app, int count);
+
+void RecreateWorld(App& app, LoadedMap map)
 {
-    app.outside = std::move(outside);
-    app.outside.resize(static_cast<std::size_t>(grid.Width()) * grid.Height(), 0);
     delete app.crowd;
     delete app.navigator;
-    app.grid = std::move(grid);
+    app.grid = std::move(map.grid);
+    app.mapName = std::move(map.name);
     app.navigator = new Navigator(app.grid);
     app.crowd = new Crowd(app.grid);
 
-    // Default goal: the open cell closest to the map centre.
-    Cell best{0, 0};
-    float bestDist = 1e9f;
-    const Vec2 centre{app.grid.Width() / 2.f, app.grid.Height() / 2.f};
-    for (int y = 0; y < app.grid.Height(); ++y)
-        for (int x = 0; x < app.grid.Width(); ++x)
-            if (app.grid.IsWalkable({x, y})) {
-                const float d = (Grid::CellCenter({x, y}) - centre).LengthSq();
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = {x, y};
+    // The goal is the map's green pixel, or else the open cell closest to the centre.
+    Cell goal{0, 0};
+    if (map.goal && app.grid.IsWalkable(*map.goal)) {
+        goal = *map.goal;
+    } else {
+        float bestDist = 1e9f;
+        const Vec2 centre{app.grid.Width() / 2.f, app.grid.Height() / 2.f};
+        for (int y = 0; y < app.grid.Height(); ++y)
+            for (int x = 0; x < app.grid.Width(); ++x)
+                if (app.grid.IsWalkable({x, y})) {
+                    const float d = (Grid::CellCenter({x, y}) - centre).LengthSq();
+                    if (d < bestDist) {
+                        bestDist = d;
+                        goal = {x, y};
+                    }
                 }
-            }
-    app.navigator->SetGoal(Grid::CellCenter(best));
+    }
+    app.navigator->SetGoal(Grid::CellCenter(goal));
 
     if (app.mapTexture.id != 0)
         UnloadTexture(app.mapTexture);
@@ -136,17 +148,24 @@ void RecreateWorld(App& app, Grid grid, std::vector<std::uint8_t> outside)
     app.mapTextureRevision = 0;
     app.heatTextureRevision = ~0ull;
     app.pixels.resize(static_cast<std::size_t>(app.grid.Width()) * app.grid.Height());
+    app.boxDragging = false;
     FitCamera(app);
+    SpawnScattered(app, 3000);
 }
 
-void LoadDefaultMap(App& app)
+void LoadMapAt(App& app, int index)
 {
-    if (auto map = LoadMap(app.mapPath))
-        RecreateWorld(app, std::move(map->grid), std::move(map->outside));
-    else {
-        std::fprintf(stderr, "Could not load map '%s', starting with an empty 100x100 map\n", app.mapPath.c_str());
-        RecreateWorld(app, Grid(100, 100, 10), {});
+    if (app.maps.empty()) {
+        Grid empty(100, 100, 10);
+        RecreateWorld(app, LoadedMap{"Empty", std::move(empty), std::nullopt});
+        return;
     }
+    const int count = static_cast<int>(app.maps.size());
+    app.mapIndex = ((index % count) + count) % count;
+    if (auto map = LoadMap(app.maps[app.mapIndex]))
+        RecreateWorld(app, std::move(*map));
+    else
+        std::fprintf(stderr, "Could not load map '%s'\n", app.maps[app.mapIndex].c_str());
 }
 
 void UpdateTextures(App& app)
@@ -155,9 +174,13 @@ void UpdateTextures(App& app)
     if (app.mapTextureRevision != grid.Revision()) {
         for (int i = 0; i < grid.Width() * grid.Height(); ++i) {
             const std::uint8_t cost = grid.Costs()[i];
-            if (cost == Grid::kWall)
-                app.pixels[i] = app.outside[i] ? kBackground : kWall;
-            else
+            if (cost == Grid::kWall) {
+                // Solid walls, with a lighter rim where they meet open ground.
+                const Cell c = grid.CellAt(i);
+                const bool edge = grid.IsWalkable({c.x - 1, c.y}) || grid.IsWalkable({c.x + 1, c.y}) ||
+                                  grid.IsWalkable({c.x, c.y - 1}) || grid.IsWalkable({c.x, c.y + 1});
+                app.pixels[i] = edge ? kWallEdge : kWall;
+            } else
                 app.pixels[i] = cost > Grid::kOpen ? kRough : kOpen;
         }
         UpdateTexture(app.mapTexture, app.pixels.data());
@@ -176,7 +199,24 @@ void UpdateTextures(App& app)
     }
 }
 
-// Paints every cell on the line from the previous mouse position, so fast
+// Sets one cell, never walling over the goal.
+void SetCell(App& app, Cell c, std::uint8_t cost)
+{
+    if (!app.grid.InBounds(c))
+        return;
+    if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
+        return;
+    app.grid.SetCost(c, cost);
+}
+
+// The square of cells the brush covers when centred on `c`.
+void BrushBounds(const App& app, Cell c, Cell& min, Cell& max)
+{
+    min = {c.x - (app.brush - 1) / 2, c.y - (app.brush - 1) / 2};
+    max = {min.x + app.brush - 1, min.y + app.brush - 1};
+}
+
+// Paints the brush along the line from the previous mouse position, so fast
 // strokes don't leave gaps.
 void Paint(App& app, Vec2 world, std::uint8_t cost)
 {
@@ -187,12 +227,20 @@ void Paint(App& app, Vec2 world, std::uint8_t cost)
         const float t = steps ? float(i) / steps : 0.f;
         const Cell c{static_cast<int>(std::lround(from.x + (to.x - from.x) * t)),
                      static_cast<int>(std::lround(from.y + (to.y - from.y) * t))};
-        if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
-            continue; // never wall over the goal
-        app.grid.SetCost(c, cost);
+        Cell min, max;
+        BrushBounds(app, c, min, max);
+        for (int y = min.y; y <= max.y; ++y)
+            for (int x = min.x; x <= max.x; ++x)
+                SetCell(app, {x, y}, cost);
     }
     app.lastPaint = to;
     app.hasLastPaint = true;
+}
+
+void BoxBounds(Cell a, Cell b, Cell& min, Cell& max)
+{
+    min = {std::min(a.x, b.x), std::min(a.y, b.y)};
+    max = {std::max(a.x, b.x), std::max(a.y, b.y)};
 }
 
 void HandleInput(App& app)
@@ -211,13 +259,46 @@ void HandleInput(App& app)
         app.camera.zoom = std::clamp(app.camera.zoom * std::pow(1.15f, wheel), 0.5f, 80.f);
     }
 
-    // Walls: left mouse draws, right mouse erases.
-    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+    // Walls: left mouse draws, right mouse erases. With Shift held, dragging
+    // places (or clears) a whole box at once when the button is released.
+    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const Cell mouseCell = Grid::CellAt(mouse);
+    if (shift && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
+        app.boxDragging = true;
+        app.boxErase = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+        app.boxStart = mouseCell;
+    }
+    if (app.boxDragging) {
+        const bool released = app.boxErase ? IsMouseButtonReleased(MOUSE_BUTTON_RIGHT) : IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+        if (released) {
+            Cell min, max;
+            BoxBounds(app.boxStart, mouseCell, min, max);
+            for (int y = min.y; y <= max.y; ++y)
+                for (int x = min.x; x <= max.x; ++x)
+                    SetCell(app, {x, y}, app.boxErase ? Grid::kOpen : Grid::kWall);
+            app.boxDragging = false;
+        }
+    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
         Paint(app, mouse, Grid::kWall);
-    else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+    } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Paint(app, mouse, Grid::kOpen);
-    else
+    } else {
         app.hasLastPaint = false;
+    }
+
+    if (IsKeyPressed(KEY_LEFT_BRACKET))
+        app.brush = std::max(1, app.brush - 1);
+    if (IsKeyPressed(KEY_RIGHT_BRACKET))
+        app.brush = std::min(12, app.brush + 1);
+    if (IsKeyPressed(KEY_M)) {
+        LoadMapAt(app, app.mapIndex + (shift ? -1 : 1));
+        return;
+    }
+    for (int k = 0; k < 9; ++k)
+        if (IsKeyPressed(KEY_ONE + k) && k < static_cast<int>(app.maps.size())) {
+            LoadMapAt(app, k);
+            return;
+        }
 
     if (IsKeyPressed(KEY_G) && app.grid.IsWalkable(Grid::CellAt(mouse)))
         app.navigator->SetGoal(Grid::CellCenter(Grid::CellAt(mouse)));
@@ -325,29 +406,41 @@ void DrawWorld(const App& app)
     DrawCircleLinesV(ToRl(nav.Goal()), pulse, kGoal);
     DrawCircleV(ToRl(nav.Goal()), 0.25f, kGoal);
 
-    // Brush preview.
+    // Brush preview, or the box being dragged.
     const Vector2 m = GetScreenToWorld2D(GetMousePosition(), app.camera);
     const Cell mc = Grid::CellAt(FromRl(m));
-    DrawRectangleLinesEx({float(mc.x), float(mc.y), 1.f, 1.f}, 1.5f * pixel, Fade(WHITE, 0.6f));
+    Cell min, max;
+    if (app.boxDragging)
+        BoxBounds(app.boxStart, mc, min, max);
+    else
+        BrushBounds(app, mc, min, max);
+    const Rectangle area{float(min.x), float(min.y), float(max.x - min.x + 1), float(max.y - min.y + 1)};
+    if (app.boxDragging)
+        DrawRectangleRec(area, app.boxErase ? Fade(kOpen, 0.6f) : Fade(kWall, 0.6f));
+    DrawRectangleLinesEx(area, 1.5f * pixel, Fade(WHITE, 0.6f));
 }
 
 void DrawHud(const App& app)
 {
     const Font& font = app.font;
-    char buf[96];
+    char buf[192];
 
-    // Top left: title and live numbers.
+    // Top left: title, live numbers, map and brush.
     std::snprintf(buf, sizeof buf, "%d agents  \xC2\xB7  %d fps", app.crowd->Size(), GetFPS());
+    char mapLine[128];
+    std::snprintf(mapLine, sizeof mapLine, "%s  \xC2\xB7  brush %d", app.mapName.c_str(), app.brush);
     const Vector2 titleSize = MeasureTextEx(font, "Crowd Pathfinding", 26, 0);
     const Vector2 statsSize = MeasureTextEx(font, buf, 18, 0);
-    const float cardW = std::max(titleSize.x, statsSize.x) + 32.f;
-    DrawRectangleRounded({16, 16, cardW, 78}, 0.25f, 8, kCard);
+    const Vector2 mapSize = MeasureTextEx(font, mapLine, 18, 0);
+    const float cardW = std::max({titleSize.x, statsSize.x, mapSize.x}) + 32.f;
+    DrawRectangleRounded({16, 16, cardW, 102}, 0.25f, 8, kCard);
     DrawTextEx(font, "Crowd Pathfinding", {32, 26}, 26, 0, kText);
     DrawTextEx(font, buf, {32, 60}, 18, 0, kTextDim);
+    DrawTextEx(font, mapLine, {32, 84}, 18, 0, kTextDim);
 
     // Bottom: the few controls there are, and the current view.
     std::snprintf(buf, sizeof buf,
-                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  G goal  \xC2\xB7  A agents  \xC2\xB7  C clear  \xC2\xB7  Tab: %s",
+                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  Shift box  \xC2\xB7  [ ] brush  \xC2\xB7  M map  \xC2\xB7  G goal  \xC2\xB7  A agents  \xC2\xB7  C clear  \xC2\xB7  Tab: %s",
                   ViewName(app.view));
     const Vector2 size = MeasureTextEx(font, buf, 18, 0);
     const float x = (GetScreenWidth() - size.x) / 2.f;
@@ -422,9 +515,10 @@ int main(int argc, char** argv)
     GenTextureMipmaps(&g_App.agentTexture);
     SetTextureFilter(g_App.agentTexture, TEXTURE_FILTER_TRILINEAR);
 
-    g_App.mapPath = argc > 1 ? argv[1] : FindAsset("assets/map.png");
-    LoadDefaultMap(g_App);
-    SpawnScattered(g_App, 3000);
+    g_App.maps = FindStarterMaps();
+    if (argc > 1)
+        g_App.maps.insert(g_App.maps.begin(), argv[1]);
+    LoadMapAt(g_App, 0);
 
 #if defined(PLATFORM_WEB)
     emscripten_set_main_loop(Frame, 0, 1);

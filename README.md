@@ -232,15 +232,20 @@ On Linux, install raylib's dependencies first:
 | --- | --- |
 | Left mouse | Draw walls |
 | Right mouse | Erase walls |
+| `Shift` + drag | Place (left) or clear (right) a whole box of walls |
+| `[` / `]` | Smaller / bigger brush |
+| `M` or `1`–`6` | Switch starter map (`Shift`+`M` goes back) |
 | `G` | Move the goal to the cursor |
 | `A` | Add agents at the cursor (hold for more) |
 | `C` | Clear all agents |
 | `Tab` | Switch view: agents, heat map, flow field, sectors and portals |
 | Mouse wheel / middle mouse | Zoom / pan |
 
-Maps are PNG images, one pixel per cell: black is a wall, blue is outside the level, red is rough
-terrain (four times as expensive to cross) and anything else is open ground. Pass your own map as
-the first argument: `viewer mymap.png`.
+There are six starter maps in `assets/maps`: Caverns, Open field, Bottleneck, City, Maze and an
+Empty one to draw your own. Maps are PNG images, one pixel per cell: black (or blue) is a wall, red
+is rough terrain (four times as expensive to cross), a green pixel marks where the goal starts, and
+anything else is open ground. Pass your own map as the first argument (`viewer mymap.png`), or drop
+it into `assets/maps`.
 
 ### Project layout
 
@@ -249,7 +254,7 @@ core/       the library: Grid, SectorGraph, FlowField, Navigator, Crowd (no depe
 viewer/     interactive raylib demo
 tests/      unit tests (no test framework needed)
 bench/      headless benchmark
-assets/     the demo map
+assets/     starter maps and the UI font
 docs/       the images in this README
 ```
 
