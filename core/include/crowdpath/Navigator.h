@@ -74,7 +74,8 @@ public:
     // Per cell: the wait (in cells of walking) that its place in the queue
     // of the narrowest opening ahead adds. Summed along a path, it is the wait.
     const std::vector<float>& QueueCost() const { return m_QueueCost; }
-    // Per cell: the narrowest opening on its path (cell index, -1 = none).
+    // Per cell: the narrowest opening on its path (-1 = none), named by the
+    // first cell of the opening's cross-section.
     const std::vector<int>& Bottleneck() const { return m_Bottleneck; }
 
     Vec2 SampleFlow(Vec2 world) const { return m_Field.Sample(world); }
@@ -109,10 +110,13 @@ private:
     int m_FramesSinceQueues{0};
     std::vector<std::uint8_t> m_RunX;    // per cell: open cells in its row between walls (capped)
     std::vector<std::uint8_t> m_RunY;    // same for its column
+    std::vector<int> m_RunXStart;        // first cell of that row run (names the opening)
+    std::vector<int> m_RunYStart;        // first cell of that column run
     std::uint64_t m_OpeningsRevision{0};
     std::vector<int> m_Bottleneck;       // per cell: narrowest opening ahead (cell index)
     std::uint64_t m_BottleneckFieldRevision{0};
-    std::vector<float> m_BottleneckWidth;
+    std::vector<int> m_BottleneckWidth;  // per cell: width of that opening
+    std::vector<int> m_OpeningWidth;     // per opening (by name): its width
     std::vector<int> m_Steps;            // per cell: steps to that opening
     std::vector<int> m_LineStart;        // per bottleneck cell: where its line starts in m_Lines
     std::vector<int> m_LineLength;

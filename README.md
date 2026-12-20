@@ -179,7 +179,8 @@ it were extra distance. Three steps, repeated every few frames:
 
 1. **Find the bottleneck.** Each cell measures how wide the open space is across the walking
    direction, from wall to wall. Following its path down the field, each cell remembers the
-   narrowest opening ahead of it. Openings 32 cells or wider never count.
+   narrowest opening ahead of it. All lanes through the same opening share one queue, and openings
+   32 cells or wider never count.
 
 <p align="center"><img src="docs/opening-width.png" width="440" alt="A wall with a one-cell gap and a four-cell opening; the width of the open space across the walking direction is outlined for three cells"></p>
 

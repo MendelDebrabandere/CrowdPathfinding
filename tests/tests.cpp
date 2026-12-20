@@ -441,6 +441,36 @@ TEST(queues_route_around_a_gap_inside_a_sector_without_switching_back)
     CHECK(switchedBack < 800 / 50);
 }
 
+TEST(all_lanes_through_an_opening_share_one_queue)
+{
+    // A three-cell-wide corridor through a thick wall. Agents in front of
+    // every lane of it must line up in the same queue (one per lane would
+    // undercount the wait), and the crowd in front of it must see a wait.
+    Grid g(40, 20, 10);
+    for (int x = 20; x <= 23; ++x)
+        for (int y = 0; y < 20; ++y)
+            if (y < 4 || y > 6)
+                g.SetCost({x, y}, Grid::kWall);
+    Navigator nav(g);
+    Crowd crowd(g);
+    crowd.AddCluster({10.f, 5.f}, 600, 6.f);
+    nav.SetGoal({35.5f, 5.5f});
+    for (int frame = 0; frame < 90; ++frame) {
+        nav.Update(crowd.Positions());
+        crowd.Update(1.f / 60.f, nav);
+    }
+    const auto& bottleneck = nav.Bottleneck();
+    const int lane0 = bottleneck[g.Index({17, 4})];
+    CHECK(lane0 >= 0);
+    CHECK(bottleneck[g.Index({17, 5})] == lane0);
+    CHECK(bottleneck[g.Index({17, 6})] == lane0);
+    CHECK(bottleneck[g.Index({12, 9})] == lane0);
+    float wait = 0.f;
+    for (float c : nav.QueueCost())
+        wait += c;
+    CHECK(wait > 0.f);
+}
+
 int main()
 {
     for (const TestCase& t : Registry()) {

@@ -163,6 +163,8 @@ void Navigator::MeasureOpenings()
     const int cap = std::clamp(m_Congestion.wideOpening, 1, 255);
     m_RunX.assign(static_cast<std::size_t>(w) * h, 0);
     m_RunY.assign(static_cast<std::size_t>(w) * h, 0);
+    m_RunXStart.assign(static_cast<std::size_t>(w) * h, -1);
+    m_RunYStart.assign(static_cast<std::size_t>(w) * h, -1);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w;) {
             if (!m_Grid.IsWalkable({x, y})) {
@@ -172,8 +174,10 @@ void Navigator::MeasureOpenings()
             int end = x;
             while (end < w && m_Grid.IsWalkable({end, y}))
                 ++end;
-            for (int i = x; i < end; ++i)
+            for (int i = x; i < end; ++i) {
                 m_RunX[y * w + i] = static_cast<std::uint8_t>(std::min(end - x, cap));
+                m_RunXStart[y * w + i] = y * w + x;
+            }
             x = end;
         }
     }
@@ -186,8 +190,10 @@ void Navigator::MeasureOpenings()
             int end = y;
             while (end < h && m_Grid.IsWalkable({x, end}))
                 ++end;
-            for (int i = y; i < end; ++i)
+            for (int i = y; i < end; ++i) {
                 m_RunY[i * w + x] = static_cast<std::uint8_t>(std::min(end - y, cap));
+                m_RunYStart[i * w + x] = y * w + x;
+            }
             y = end;
         }
     }
@@ -201,25 +207,30 @@ void Navigator::FindBottlenecks()
     // own, if that is narrower than the one the next cell found.
     const CongestionSettings& cs = m_Congestion;
     const std::size_t cells = static_cast<std::size_t>(m_Grid.Width()) * m_Grid.Height();
-    const float wide = static_cast<float>(cs.wideOpening);
+    const int wide = cs.wideOpening;
     const float clearSq = 4.f * cs.goalClearRadius * cs.goalClearRadius;
     m_BottleneckFieldRevision = m_Field.Revision();
     m_Bottleneck.assign(cells, -1);
     m_BottleneckWidth.assign(cells, wide);
+    m_OpeningWidth.assign(cells, wide);
     m_Steps.assign(cells, 0);
     for (int i : m_Field.Order()) {
         const int down = LowestNeighbour(i);
         if (down < 0)
             continue; // the goal
         const Cell c = m_Grid.CellAt(i);
-        // The opening is measured across the walking direction.
+        // The opening is measured across the walking direction, from wall to
+        // wall. All lanes through one opening share it: it is named by the
+        // first cell of that cross-section, so they line up in one queue.
         const Vec2 dir = m_Field.Direction(c);
-        float width = std::abs(dir.x) * m_RunY[i] + std::abs(dir.y) * m_RunX[i];
+        const bool acrossColumn = std::abs(dir.x) >= std::abs(dir.y);
+        int width = acrossColumn ? m_RunY[i] : m_RunX[i];
         if ((Grid::CellCenter(c) - m_Goal).LengthSq() < clearSq)
             width = wide; // agents gather at the goal; that's no queue
         if (width < m_BottleneckWidth[down]) {
-            m_Bottleneck[i] = i;
+            m_Bottleneck[i] = acrossColumn ? m_RunYStart[i] : m_RunXStart[i];
             m_BottleneckWidth[i] = width;
+            m_OpeningWidth[m_Bottleneck[i]] = width;
             m_Steps[i] = 0;
         } else {
             m_Bottleneck[i] = m_Bottleneck[down];
@@ -291,7 +302,7 @@ float Navigator::UpdateQueues(const std::vector<Vec2>& agentPositions)
     std::vector<float> wait;
     for (const auto& [b, length] : lines) {
         float* line = &m_Lines[m_LineStart[b]];
-        const float perStep = cs.throughput * std::max(1.f, m_BottleneckWidth[b]);
+        const float perStep = cs.throughput * static_cast<float>(std::max(1, m_OpeningWidth[b]));
         wait.assign(length, 0.f);
         for (int d = 0; d < length; ++d) {
             const float before = d > 0 ? line[d - 1] : 0.f;
