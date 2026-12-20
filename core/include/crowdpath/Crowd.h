@@ -15,7 +15,7 @@ struct CrowdSettings {
     float maxSpeed = 6.f;       // cells per second
     float steering = 6.f;       // how quickly velocity turns toward the flow (1/s)
     float arriveRadius = 1.5f;  // agents slow down inside this distance of the goal
-    float separation = 0.6f;    // share of an overlap removed per frame (0..1)
+    float separation = 0.3f;    // share of an overlap removed per frame (0..1); softer lets crowds flow
 };
 
 // A crowd of simple circular agents. Each frame an agent
