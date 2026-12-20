@@ -46,11 +46,51 @@ void Navigator::Reset()
     m_FieldBuilt = false;
     m_Rerouting = false;
     m_FramesSinceReroute = 0;
+    m_ReplanRequested = false;
     // Queues belong to the old goal (or the old walls); they are counted
     // again within a few frames.
     std::fill(m_QueueCost.begin(), m_QueueCost.end(), 0.f);
     m_HasCongestion = false;
     m_Graph.SetPortalPenalties({});
+}
+
+void Navigator::OnGridChanged()
+{
+    // Walls were drawn or erased. The portal graph is new, but the crowd is
+    // the same: keep the active sectors and the queues (they are re-counted
+    // on the new field within a few frames) and rebuild the field right away
+    // instead of starting over. Routes are re-planned in the background, so
+    // agents find a shortcut that was just opened.
+    m_Unreachable.clear(); // a wall may have been erased
+    m_FieldDirty = true;
+    m_Rerouting = false;
+    m_ReplanRequested = true;
+    m_FramesSinceQueues = std::max(0, m_Congestion.refreshFrames - 1); // portal penalties are recomputed next frame
+}
+
+bool Navigator::MoveGoalOutOfWall()
+{
+    // A wall was drawn over the goal: move it to the nearest open cell.
+    const Cell c = GoalCell();
+    for (int ring = 1; ring <= std::max(m_Grid.Width(), m_Grid.Height()); ++ring) {
+        Cell best{};
+        float bestSq = -1.f;
+        for (int y = c.y - ring; y <= c.y + ring; ++y)
+            for (int x = c.x - ring; x <= c.x + ring; ++x) {
+                if (std::max(std::abs(x - c.x), std::abs(y - c.y)) != ring || !m_Grid.IsWalkable({x, y}))
+                    continue;
+                const float dSq = (Grid::CellCenter({x, y}) - m_Goal).LengthSq();
+                if (bestSq < 0.f || dSq < bestSq) {
+                    bestSq = dSq;
+                    best = {x, y};
+                }
+            }
+        if (bestSq >= 0.f) {
+            SetGoal(Grid::CellCenter(best));
+            return true;
+        }
+    }
+    return false;
 }
 
 void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
@@ -344,18 +384,20 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
     m_Stats.fieldMs = 0.0;
     m_Stats.graphMs = 0.0;
 
+    bool gridChanged = false;
     if (m_Graph.IsStale()) {
         const auto start = Clock::now();
         m_Graph.Rebuild();
         m_Stats.graphMs = MsSince(start);
-        Reset();
+        OnGridChanged();
+        gridChanged = true;
     }
 
-    const Cell goal = GoalCell();
-    if (!m_Grid.IsWalkable(goal)) {
+    if (!m_Grid.IsWalkable(GoalCell()) && !MoveGoalOutOfWall()) {
         m_Stats.activeSectors = 0;
         return;
     }
+    const Cell goal = GoalCell();
     if (!m_Active[m_Grid.SectorOf(goal)]) {
         m_Active[m_Grid.SectorOf(goal)] = 1;
         m_FieldDirty = true;
@@ -369,7 +411,9 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
     // routes are collected over a few frames (within the lookup budget) while
     // the agents keep following the old field, then swapped in at once.
     ++m_FramesSinceReroute;
-    if (m_HasCongestion && !m_Rerouting && m_FramesSinceReroute >= m_Congestion.rerouteFrames) {
+    const bool replanDue = m_ReplanRequested || (m_HasCongestion && m_FramesSinceReroute >= m_Congestion.rerouteFrames);
+    if (replanDue && !m_Rerouting) {
+        m_ReplanRequested = false;
         m_Graph.BuildGoalTree(goal);
         m_Rerouting = true;
         m_RerouteCursor = 0;
@@ -481,7 +525,8 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
         return !m_FieldBuilt || m_FramesSinceFieldBuild * msPerFrame >= m_LastFieldMs;
     };
     const bool waitForMoreRoutes = m_Stats.lookupsPending && m_FramesSinceFieldBuild < 10;
-    const bool build = (m_FieldDirty && !waitForMoreRoutes && (manyWaiting || rebuildDue(kNewSectorsMsPerFrame))) ||
+    const bool build = gridChanged ||
+                       (m_FieldDirty && !waitForMoreRoutes && (manyWaiting || rebuildDue(kNewSectorsMsPerFrame))) ||
                        (m_CongestionChanged && rebuildDue(m_Congestion.fieldBudgetMsPerFrame));
     if (build) {
         const auto fieldStart = Clock::now();

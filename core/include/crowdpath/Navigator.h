@@ -57,6 +57,7 @@ class Navigator {
 public:
     explicit Navigator(const Grid& grid);
 
+    // A goal inside a wall is moved to the nearest open cell.
     void SetGoal(Vec2 world);
     Vec2 Goal() const { return m_Goal; }
     Cell GoalCell() const { return Grid::CellAt(m_Goal); }
@@ -88,6 +89,8 @@ public:
 
 private:
     void Reset();
+    void OnGridChanged();
+    bool MoveGoalOutOfWall();
     void UpdateCongestion(const std::vector<Vec2>& agentPositions);
     void MeasureOpenings();
     void FindBottlenecks();
@@ -128,6 +131,7 @@ private:
     double m_LastFieldMs{0.0};
     int m_FramesSinceReroute{0};
     bool m_Rerouting{false};
+    bool m_ReplanRequested{false};
     std::size_t m_RerouteCursor{0};
     std::vector<Cell> m_RerouteCells;       // one agent cell per occupied sector
     std::vector<std::uint8_t> m_NextActive; // sectors of the routes being re-planned
