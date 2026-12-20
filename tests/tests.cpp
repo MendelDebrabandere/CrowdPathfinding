@@ -231,6 +231,40 @@ TEST(flow_points_toward_goal_and_around_walls)
     CHECK(Grid::CellAt(p) == goal);
 }
 
+TEST(extending_the_field_matches_a_full_build)
+{
+    // Build over the left half, then extend to the whole map: the result must
+    // be the same as building the whole map at once, including the shortcut
+    // through the right half for cells on the left.
+    Grid g = Grid::FromAscii(
+        "........................................\n"
+        "........................................\n"
+        "...............#########################\n"
+        "...............#........................\n"
+        "...............#........................\n"
+        "...............#........................\n"
+        "...............#######..................\n"
+        "........................................\n"
+        "........................................\n"
+        "........................................\n", 10);
+    std::vector<std::uint8_t> left(g.SectorCount(), 0), all(g.SectorCount(), 1);
+    left[0] = left[1] = 1;
+    FlowField grown(g), full(g);
+    grown.Build({5, 4}, left);
+    CHECK(grown.Extend(all));
+    full.Build({5, 4}, all);
+    bool same = true;
+    for (int i = 0; i < g.Width() * g.Height(); ++i)
+        same = same && std::fabs(grown.Integrations()[i] - full.Integrations()[i]) < 1e-3f;
+    CHECK(same);
+    bool sorted = true;
+    const auto& order = grown.Order();
+    for (std::size_t i = 1; i < order.size(); ++i)
+        sorted = sorted && grown.Integrations()[order[i - 1]] <= grown.Integrations()[order[i]];
+    CHECK(sorted);
+    CHECK(order.size() == full.Order().size());
+}
+
 TEST(no_corner_cutting)
 {
     const Grid g = Grid::FromAscii(

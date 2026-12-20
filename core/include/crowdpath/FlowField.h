@@ -22,8 +22,15 @@ public:
     // `extraCost` (optional, one value per cell) is added to the cost of
     // walking into a cell; the navigator uses it to make crowded cells look
     // farther away, so agents spread over other routes.
+    // The pointer is kept: `extraCost` must stay alive and unchanged until the
+    // next Build (rebuild when it changes).
     void Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
                const std::vector<float>* extraCost = nullptr);
+    // Grows the field into newly activated sectors without starting over:
+    // the wave continues from the field's border, and also lowers old cells
+    // where a new sector is a shortcut. Returns false (and does nothing) if
+    // a sector was dropped or there is no field yet; then call Build.
+    bool Extend(const std::vector<std::uint8_t>& activeSectors);
     void Clear();
 
     bool Covers(Cell c) const { return m_Grid.InBounds(c) && m_Integration[m_Grid.Index(c)] < kUnreached; }
@@ -43,11 +50,22 @@ public:
     static constexpr float kUnreached = 1e30f;
 
 private:
+    std::vector<int> OpenSectors(const std::vector<std::uint8_t>& activeSectors); // returns the new cells
+    float CostOf(int index) const;
+    float Value(int x, int y) const;
+    float Solve(int x, int y, float cost) const;
+    void Propagate();
+    void UpdateDirection(int index);
     const Grid& m_Grid;
     Cell m_Goal{};
     std::vector<float> m_Integration;
     std::vector<Vec2> m_Direction;
     std::vector<int> m_Order;
+    std::vector<std::uint8_t> m_Open;  // walkable and in a sector of the field
+    std::vector<std::uint8_t> m_Built; // per sector: part of the field
+    const std::vector<float>* m_ExtraCost{nullptr};
+    std::vector<std::pair<float, int>> m_Heap;
+    std::vector<std::uint8_t> m_Scratch;
     float m_MaxIntegration{};
     std::uint64_t m_Revision{0};
 };

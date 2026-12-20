@@ -515,7 +515,19 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
     m_Stats.pathMs = MsSince(pathStart);
     m_Stats.rerouting = m_Rerouting;
 
-    // Rebuilding a big field takes a while, so rebuilds are spaced out to keep
+    // New sectors only: grow the field into them, no rebuild needed. This is
+    // cheap (it only touches the new cells, and old ones a new sector is a
+    // shortcut for), so it happens right away.
+    if (m_FieldDirty && m_FieldBuilt && !gridChanged && !m_CongestionChanged) {
+        const auto fieldStart = Clock::now();
+        if (m_Field.Extend(m_Active)) {
+            m_FieldDirty = false;
+            m_Stats.fieldMs = MsSince(fieldStart);
+        }
+    }
+
+    // A full rebuild (walls or queues changed, or sectors were dropped) takes
+    // a while on a big map, so rebuilds are spaced out to keep
     // their average cost per frame within a budget: a few agents wandering
     // into a new sector, or a crowd shifting a little, never cause a rebuild
     // every frame. When a real part of the crowd has no field to follow (the
