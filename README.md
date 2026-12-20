@@ -262,7 +262,7 @@ routing over portals, fast marching, line of sight, smooth steering, congestion-
 tests and a benchmark. The original code is still in the git history.
 
 Sources:
-the fast marching method (J. A. Sethian, 1996),
+The fast marching method (J. A. Sethian, 1996),
 [Game AI Pro, chapter 23](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf),
 Continuum Crowds (Treuille, Cooper and Popović, SIGGRAPH 2006),
 and [this talk on flow fields](https://www.youtube.com/watch?v=ZJZu3zLMYAc).
