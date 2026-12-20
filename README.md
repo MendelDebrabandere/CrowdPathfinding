@@ -4,7 +4,7 @@ Flow-field pathfinding for large crowds, in modern C++ with no engine dependenci
 Thousands of agents share one goal, split over the available routes, and re-route live when the
 goal moves or walls are drawn.
 
-<p align="center"><img src="docs/hero.gif" width="480" alt="3,000 agents walking to a goal, then re-routing when the goal moves"></p>
+<p align="center"><img src="docs/hero.gif" width="480" alt="3,000 agents crossing a river valley to a goal over bridges and a ford, re-routing each time the goal moves"></p>
 
 The idea comes from Elijah Emerson's chapter
 [Crowd Pathfinding and Steering Using Flow Field Tiles](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf)
@@ -276,9 +276,9 @@ On Linux, install raylib's dependencies first:
 | `Tab` | Switch view mode: agents, heat map, flow field, sectors and portals |
 | `M` or `1`–`6` | Switch starter map (`Shift`+`M` goes back) |
 
-There are six starter maps in `assets/maps`: Caverns, Open field, Bottleneck, City, Maze and an
-Empty one to draw your own. Maps are PNG images, one pixel per cell: black (or blue) is a wall, red
-is rough terrain (four times as expensive to cross), a green pixel marks where the goal starts, and
+There are six starter maps in `assets/maps`: River valley, Open field, Bottleneck, City, Maze and an
+Empty one to draw your own. Maps are PNG images, one pixel per cell: black is rock and blue is water
+(both are walls), red is rough terrain (four times as expensive to cross), a green pixel marks where the goal starts, and
 anything else is open ground. Pass your own map as the first argument (`viewer mymap.png`), or drop
 it into `assets/maps`.
 
