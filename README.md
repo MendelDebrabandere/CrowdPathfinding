@@ -19,10 +19,9 @@ every step of it. [Building and running](#build-and-run) is at the bottom.
 4. [Routing over portals](#routing-over-portals)
 5. [The heat field](#the-heat-field)
 6. [The flow field](#the-flow-field)
-7. [Line of sight](#line-of-sight)
-8. [Moving the agents](#moving-the-agents)
-9. [Avoiding traffic jams](#avoiding-traffic-jams)
-10. [Changing the world](#changing-the-world)
+7. [Moving the agents](#moving-the-agents)
+8. [Avoiding traffic jams](#avoiding-traffic-jams)
+9. [Changing the world](#changing-the-world)
 
 ## Why flow fields?
 
@@ -89,15 +88,22 @@ The sectors on the routes of all agents are marked **active**.
 Inside the active sectors only, the algorithm now works out how far every cell is from the goal.
 This is the **heat field** (also called the integration field).
 
-It's a Dijkstra search that starts at the goal and spreads outwards. Each step to a neighbour costs
-1, a diagonal step costs √2 ≈ 1.4, and rough terrain multiplies those costs. Diagonal steps are only
-allowed when both cells beside the diagonal are open, so paths never cut through the corner of a
-wall.
+The obvious way to do that is a Dijkstra search from the goal over the eight neighbours of each
+cell. But then every path is made of straight and 45° steps, and many different paths come out
+exactly as long. The arrows built from such a field have to pick one of those ties, so agents walk
+diagonally until they hit a wall and then slide along it, and a crowd in a wide lane crowds onto one
+side or swings from side to side.
+
+So the heat field is built with the **fast marching method** instead. It grows outward from the
+goal just like Dijkstra, cheapest cell first, but each new cell's value is solved from its
+horizontal *and* vertical neighbour together, as if a circular wave front were passing over the
+grid. The values come out close to the real straight-line walking distance in every direction, not
+just the eight grid directions. Rough terrain makes cells slower to cross, and walls stop the wave.
 
 <p align="center"><img src="docs/integration.png" width="600" alt="A small grid where each cell shows its walking distance to the goal, coloured from light (near) to dark (far)"></p>
 
-*Each number is the walking distance to the goal (circled). Notice how the cells below the wall
-have to count the way around it.*
+*Each number is the walking distance to the goal (circled). The cells below the wall have to count
+the way around it.*
 
 On the demo map, the heat field for the single agent above only covers its corridor. For a crowd
 scattered all over the map, it grows to cover everything the crowd needs:
@@ -112,36 +118,35 @@ the goal, dark is far.*
 
 ## The flow field
 
-From the heat field, each cell gets an arrow: it points at the **neighbour with the lowest
-distance**, the next step downhill toward the goal. Together the arrows form the flow field.
+From the heat field, each cell gets an arrow that points **downhill**: toward lower distances,
+which is toward the goal. The arrow combines the drop to the left or right neighbour (whichever is
+lower) with the drop to the neighbour above or below, so it can point in any direction, not just
+eight. Together the arrows form the flow field.
 
-<p align="center"><img src="docs/kernel.png" width="600" alt="Arrows on the small grid; one cell is highlighted with its eight neighbour distances, and its arrow points to the lowest one"></p>
+<p align="center"><img src="docs/slope.png" width="600" alt="Arrows on the small grid; one cell is highlighted with its four neighbour distances, and its arrow points down the slope"></p>
 
-*The highlighted cell (9.0) looks at its eight neighbours and points at the cheapest one (8.0).
-Every agent standing in that cell walks that way.*
+*The highlighted cell (10.0) drops 0.8 toward the right (9.2) and 0.7 upward (9.3), so its arrow
+points up and to the right. Every agent standing in that cell walks that way.*
+
+The difference with eight-direction arrows is easiest to see around a corner:
+
+<p align="center"><img src="docs/compare.png" width="800" alt="Left: with eight-direction arrows, agents walk diagonally to the wall and then slide along it. Right: with the fast marching field, agents head straight for the corner"></p>
+
+*Left: Dijkstra with eight-direction arrows. Agents walk diagonally to the top wall and slide along
+it. Right: fast marching. Every agent heads straight for the corner, which is the shortest way.*
 
 Here is part of the real field around the goal of the demo map:
 
 <p align="center"><img src="docs/flowfield.png" width="600" alt="The flow field around the goal on the demo map"></p>
 
-## Line of sight
+Two finishing touches:
 
-Arrows that can only point in eight directions make agents walk in 45° zig-zags. So before the
-arrows are picked, every cell checks whether it can **see the goal**: whether a straight line from
-every corner of the cell reaches the goal without touching a wall. Cells that can see it point
-straight at the goal instead.
-
-<p align="center"><img src="docs/line-of-sight.png" width="800" alt="Left: an agent following eight-direction arrows walks a 45 degree zig-zag. Right: with line of sight, cells that see the goal point straight at it and the path is direct"></p>
-
-*Left: eight-direction arrows only. Right: with line of sight (lighter cells see the goal). The
-orange line is the path an agent follows.*
-
-Checking line of sight for every cell would be slow, so there's a shortcut: a cell can only see the
-goal if its walking distance equals the straight-line distance on an open grid. Any cell that had
-to walk around something is skipped without testing.
-
-Agents also blend the arrows of the four cells nearest to them, so they turn smoothly instead of
-snapping between directions at cell borders.
+* **Line of sight.** Cells that can see the goal (a straight line from every corner of the cell
+  reaches it without touching a wall) point exactly at the goal. Testing that for every cell would
+  be slow, so only cells whose distance is about the straight-line distance are tested. Any cell
+  that had to go around something is skipped.
+* **Blending.** Agents blend the arrows of the four cells nearest to them, so they turn smoothly
+  instead of changing direction at cell borders.
 
 ## Moving the agents
 
@@ -174,7 +179,7 @@ about once a second, so the crowd can switch to a different corridor when its ow
 
 *Top: shortest path only, everyone squeezes through the gap. Bottom: congestion-aware, part of the
 crowd takes the wide opening. In this test, 90% of the crowd is through after about 7 seconds
-instead of 12.*
+instead of almost 12.*
 
 This is the idea behind *continuum crowds* (Treuille, Cooper and Popović, 2006), applied on top of
 the same sector, portal and flow field structure.
@@ -192,11 +197,11 @@ it, and moves the goal every 3 seconds. On one CPU core of a desktop PC:
 
 | | Time per frame |
 | --- | --- |
-| Pathfinding (routes, heat and flow fields, congestion) | about 2.3 ms on average |
-| Crowd movement and collisions (20,000 agents) | about 2.2 ms |
+| Pathfinding (routes, heat and flow fields, congestion) | about 2 ms on average |
+| Crowd movement and collisions (20,000 agents) | about 2 ms |
 
-The slowest frames, about 30 ms, are when the goal has just moved and the field for most of the map
-is rebuilt.
+The slowest frames, about 20 to 30 ms, are when the goal has just moved and the field for most of
+the map is rebuilt.
 
 ## Build and run
 
@@ -253,10 +258,11 @@ docs/       the images in this README
 The first version of this project (January 2023) was a research assignment for the Gameplay
 Programming course at DAE (Digital Arts and Entertainment, Howest), built inside the course's
 framework. Version 2 is a standalone rewrite that fixes its pathfinding bugs and adds proper
-routing over portals, line of sight, smooth steering, congestion-aware routing, live wall editing,
+routing over portals, fast marching, line of sight, smooth steering, congestion-aware routing, live wall editing,
 tests and a benchmark. The original code is still in the git history.
 
 Sources:
+the fast marching method (J. A. Sethian, 1996),
 [Game AI Pro, chapter 23](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf),
 Continuum Crowds (Treuille, Cooper and Popović, SIGGRAPH 2006),
 and [this talk on flow fields](https://www.youtube.com/watch?v=ZJZu3zLMYAc).
