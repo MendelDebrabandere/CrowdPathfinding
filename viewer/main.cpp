@@ -377,7 +377,7 @@ void Frame()
     HandleInput(app);
 
     const float dt = std::min(GetFrameTime(), 1.f / 30.f);
-    app.navigator->Update(app.crowd->Positions());
+    app.navigator->Update(app.crowd->Positions(), app.crowd->Velocities());
     app.crowd->Update(dt, *app.navigator);
     UpdateTextures(app);
 

@@ -293,7 +293,7 @@ TEST(crowd_reaches_goal_without_entering_walls)
     CHECK(crowd.Size() == 50);
 
     for (int frame = 0; frame < 60 * 20; ++frame) {
-        nav.Update(crowd.Positions());
+        nav.Update(crowd.Positions(), crowd.Velocities());
         crowd.Update(1.f / 60.f, nav);
         bool allOnOpenCells = true;
         for (const Vec2& p : crowd.Positions())
@@ -356,7 +356,7 @@ TEST(congestion_spreads_crowd_over_both_openings)
         nav.SetGoal({35.5f, 5.5f});
         usedWide = 0;
         for (int frame = 0; frame < 60 * 40; ++frame) {
-            nav.Update(crowd.Positions());
+            nav.Update(crowd.Positions(), crowd.Velocities());
             crowd.Update(1.f / 60.f, nav);
             int through = 0, wide = 0;
             for (const Vec2& p : crowd.Positions()) {

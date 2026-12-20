@@ -73,7 +73,7 @@ int main(int argc, char** argv)
         if (frame % 180 == 0)
             nav.SetGoal(randomGoal());
         const auto t0 = Clock::now();
-        nav.Update(crowd.Positions());
+        nav.Update(crowd.Positions(), crowd.Velocities());
         const auto t1 = Clock::now();
         crowd.Update(1.f / 60.f, nav);
         const auto t2 = Clock::now();

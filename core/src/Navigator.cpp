@@ -50,7 +50,7 @@ void Navigator::Reset()
     m_FramesSinceReroute = 0;
 }
 
-void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
+void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities)
 {
     const CongestionSettings& cs = m_Congestion;
     if (!cs.enabled) {
@@ -66,10 +66,15 @@ void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
 
     // Counting is cheap; the expensive part (rebuilding the field with the new
     // costs) only happens every refreshFrames frames.
-    for (const Vec2& pos : agentPositions) {
-        const Cell c = Grid::CellAt(pos);
-        if (m_Grid.InBounds(c))
-            m_DensitySum[m_Grid.Index(c)] += 1.f;
+    const bool haveVelocities = agentVelocities.size() == agentPositions.size();
+    const float invFreeSpeed = cs.freeSpeed > 0.f ? 1.f / cs.freeSpeed : 0.f;
+    for (std::size_t i = 0; i < agentPositions.size(); ++i) {
+        const Cell c = Grid::CellAt(agentPositions[i]);
+        if (!m_Grid.InBounds(c))
+            continue;
+        // A held-up agent counts fully, one walking at free speed not at all.
+        const float weight = haveVelocities ? std::clamp(1.f - agentVelocities[i].Length() * invFreeSpeed, 0.f, 1.f) : 1.f;
+        m_DensitySum[m_Grid.Index(c)] += weight;
     }
     if (++m_DensityFrames < std::max(1, cs.refreshFrames))
         return;
@@ -78,12 +83,32 @@ void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
     const float blend = std::clamp(cs.smoothing, 0.f, 1.f);
     const float clearSq = cs.goalClearRadius * cs.goalClearRadius;
     const int w = m_Grid.Width();
+    const int h = m_Grid.Height();
+    // Blur over the 3x3 neighbourhood: one agent more or less in a cell
+    // shouldn't flip a route, and the cost rises smoothly toward a jam.
+    m_Sample.assign(m_Density.size(), 0.f);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const int i = y * w + x;
+            if (!m_Grid.IsWalkable({x, y}))
+                continue;
+            float sum = 0.f;
+            int cells = 0;
+            for (int ny = std::max(0, y - 1); ny <= std::min(h - 1, y + 1); ++ny)
+                for (int nx = std::max(0, x - 1); nx <= std::min(w - 1, x + 1); ++nx)
+                    if (m_Grid.IsWalkable({nx, ny})) {
+                        sum += m_DensitySum[ny * w + nx];
+                        ++cells;
+                    }
+            m_Sample[i] = sum / static_cast<float>(cells) * invFrames;
+        }
+    }
+    std::fill(m_DensitySum.begin(), m_DensitySum.end(), 0.f);
+
     bool any = false;
     float biggestChange = 0.f;
     for (std::size_t i = 0; i < m_Density.size(); ++i) {
-        const float sample = m_DensitySum[i] * invFrames;
-        m_DensitySum[i] = 0.f;
-        m_Density[i] += (sample - m_Density[i]) * blend;
+        m_Density[i] += (m_Sample[i] - m_Density[i]) * blend;
         float cost = 0.f;
         if (m_Density[i] > cs.comfortableDensity) {
             const Vec2 centre = Grid::CellCenter({static_cast<int>(i) % w, static_cast<int>(i) / w});
@@ -128,7 +153,7 @@ void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
     m_Graph.SetPortalPenalties(std::move(penalties));
 }
 
-void Navigator::Update(const std::vector<Vec2>& agentPositions)
+void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities)
 {
     m_Stats.pathQueriesLastUpdate = 0;
     m_Stats.pathMs = 0.0;
@@ -152,7 +177,7 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
         m_FieldDirty = true;
     }
 
-    UpdateCongestion(agentPositions);
+    UpdateCongestion(agentPositions, agentVelocities);
     ++m_FramesSinceFieldBuild;
 
     // Every so often, re-plan all routes with the current portal penalties, so

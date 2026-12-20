@@ -12,11 +12,13 @@ namespace crowdpath {
 // Congestion-aware routing (the idea behind "continuum crowds"): cells with
 // more agents than they comfortably hold cost more to walk through, so a
 // narrow shortcut that is jammed looks longer than a free detour and the crowd
-// spreads over both. Density is counted every frame and smoothed over time so
-// routes don't flicker.
+// spreads over both. Only agents that are held up count (a dense crowd that
+// flows freely is fine), and the density is blurred over neighbouring cells
+// and smoothed over time so routes don't flicker.
 struct CongestionSettings {
     bool enabled = true;
     float comfortableDensity = 1.0f; // agents per cell before a cell counts as crowded
+    float freeSpeed = 4.f;           // agents at least this fast (cells/s) don't count as jammed
     float costPerAgent = 3.f;        // extra walking cost per agent above that
     float maxCost = 24.f;            // cap on the extra cost of one cell
     float goalClearRadius = 3.f;     // no penalty this close to the goal (agents gather there)
@@ -52,8 +54,9 @@ public:
     Vec2 Goal() const { return m_Goal; }
     Cell GoalCell() const { return Grid::CellAt(m_Goal); }
 
-    // Call once per frame with all agent positions (before moving them).
-    void Update(const std::vector<Vec2>& agentPositions);
+    // Call once per frame with all agent positions (before moving them), and
+    // their velocities if available (used to tell a jam from a moving crowd).
+    void Update(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities = {});
 
     // Route lookups stop once this much time was spent in one update and
     // continue in the next, so moving the goal for a huge crowd never causes
@@ -76,7 +79,7 @@ public:
 
 private:
     void Reset();
-    void UpdateCongestion(const std::vector<Vec2>& agentPositions);
+    void UpdateCongestion(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities);
 
     const Grid& m_Grid;
     SectorGraph m_Graph;
@@ -93,6 +96,7 @@ private:
     std::vector<float> m_DensitySum;     // agents counted per cell since the last refresh
     int m_DensityFrames{0};
     std::vector<float> m_Density;
+    std::vector<float> m_Sample;         // scratch: this refresh's (blurred) density
     std::vector<float> m_CongestionCost;
     bool m_HasCongestion{false};
     bool m_CongestionChanged{false};
