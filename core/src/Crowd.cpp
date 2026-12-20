@@ -96,6 +96,8 @@ void Crowd::Update(float dt, const Navigator& navigator)
     SortIntoBuckets();
     m_ScratchPosition = m_Position; // start positions, to derive the real velocity later
 
+    ++m_StepCount;
+
     // A new goal: everyone sets off again.
     const Vec2 goal = navigator.Goal();
     if (!(goal == m_Goal)) {
@@ -131,6 +133,14 @@ void Crowd::Update(float dt, const Navigator& navigator)
             desired = navigator.SampleFlow(pos) * (m_Settings.maxSpeed / cost);
             if (goalDist < m_Settings.arriveRadius)
                 desired *= std::max(0.2f, goalDist / m_Settings.arriveRadius);
+        }
+        // Stuck while trying to move: agents wedged in a narrow gap can lock
+        // into an arch that never breaks. A small sideways nudge, which flips
+        // every half second, shakes them loose like a real crowd shuffling.
+        if (desired.LengthSq() > 0.f && vel.LengthSq() < 0.01f * desired.LengthSq()) {
+            const std::uint32_t h = (m_Id[i] * 2654435761u) ^ ((m_StepCount / 30) * 40503u);
+            const float side = (h >> 7) & 1 ? 0.5f : -0.5f;
+            desired += Vec2{-desired.y, desired.x} * side;
         }
         vel += (desired - vel) * steerBlend;
         pos += vel * dt;

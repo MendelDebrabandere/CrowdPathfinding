@@ -68,6 +68,7 @@ private:
     std::vector<std::uint8_t> m_Arrived;
     std::vector<std::uint8_t> m_CanSettle; // this update: close enough to the goal to stop on contact
     std::uint32_t m_NextId{0};
+    std::uint32_t m_StepCount{0};
     Vec2 m_Goal{-1.f, -1.f};
 
     // Spatial hash with one bucket per grid cell. After SortIntoBuckets the
