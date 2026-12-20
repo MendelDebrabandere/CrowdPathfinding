@@ -32,7 +32,7 @@ Then: [moving the agents](#moving-the-agents) and [avoiding traffic jams](#avoid
 
 ## 1. Sectors and portals
 
-The map is a grid of cells: open, rough (slower to cross) or wall. It is cut into sectors of 10×10
+The map is a grid of cells: open, slow or wall. It is cut into sectors of 10×10
 cells. Every open stretch of border between two sectors is a **portal**.
 
 <p align="center"><img src="docs/portals.png" width="600" alt="Close-up of six sectors: the open stretches of each border are highlighted, with a portal dot at the centre of each"></p>
@@ -43,7 +43,7 @@ edge.
 
 ## 2. Route over portals
 
-A* runs on the portal graph instead of the cells. The River valley map has 10,000 cells but only
+A* runs on the portal graph instead of the cells. The 100×100 demo map has 10,000 cells but only
 about 200 portals, so this is cheap.
 
 <p align="center"><img src="docs/portal-graph.png" width="520" alt="The portal graph on the river valley map, with one agent's route from the west to the goal highlighted along with the sectors it passes"></p>
@@ -128,7 +128,7 @@ changes in the wait are ignored.
 ## Changing the world
 
 Drawing a wall bumps the grid's revision. The navigator rebuilds portals and edges and agents get
-new routes the next frame, in well under a millisecond on the River valley map.
+new routes the next frame, in well under a millisecond on the demo map.
 
 ## Performance
 
@@ -180,14 +180,13 @@ On Linux, first install
 
 ### Maps
 
-Six starter maps live in `assets/maps`: River valley, Open field, Bottleneck, City, Maze and Empty.
+Six starter maps live in `assets/maps`: Badlands, Open field, Bottleneck, City, Maze and Empty.
 A map is a PNG with one pixel per cell:
 
 | Pixel | Cell |
 | --- | --- |
-| Black | Rock (wall) |
-| Blue | Water (wall) |
-| Red | Rough terrain, 4× as slow |
+| Black | Wall |
+| Red | Slow ground, 4× as slow |
 | Green | Goal start |
 | Anything else | Open ground |
 

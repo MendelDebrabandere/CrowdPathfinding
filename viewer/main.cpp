@@ -31,10 +31,7 @@ namespace {
 constexpr Color kBackground{14, 17, 24, 255};
 constexpr Color kOpen{30, 35, 48, 255};
 constexpr Color kWall{128, 136, 154, 255};
-constexpr Color kWallEdge{176, 184, 200, 255};
-constexpr Color kRough{44, 66, 54, 255};     // rough terrain: brush and forest
-constexpr Color kWater{36, 84, 108, 255};
-constexpr Color kWaterEdge{60, 122, 146, 255};
+constexpr Color kSlow{62, 55, 42, 255}; // slow ground, 4x as expensive to cross
 constexpr Color kSectorLine{255, 255, 255, 28};
 constexpr Color kPortal{80, 200, 255, 255};
 constexpr Color kActive{80, 200, 255, 22};
@@ -96,7 +93,6 @@ struct App {
     std::uint64_t mapTextureRevision = 0;
     std::uint64_t heatTextureRevision = 0;
     std::vector<Color> pixels;
-    std::vector<std::uint8_t> water; // per cell: this wall is water (from the map)
 };
 
 App g_App;
@@ -119,8 +115,6 @@ void RecreateWorld(App& app, LoadedMap map)
     delete app.navigator;
     app.grid = std::move(map.grid);
     app.mapName = std::move(map.name);
-    app.water = std::move(map.water);
-    app.water.resize(static_cast<std::size_t>(app.grid.Width()) * app.grid.Height(), 0);
     app.navigator = new Navigator(app.grid);
     app.crowd = new Crowd(app.grid);
 
@@ -162,7 +156,7 @@ void LoadMapAt(App& app, int index)
 {
     if (app.maps.empty()) {
         Grid empty(100, 100, 10);
-        RecreateWorld(app, LoadedMap{"Empty", std::move(empty), std::nullopt, {}});
+        RecreateWorld(app, LoadedMap{"Empty", std::move(empty), std::nullopt});
         return;
     }
     const int count = static_cast<int>(app.maps.size());
@@ -179,26 +173,7 @@ void UpdateTextures(App& app)
     if (app.mapTextureRevision != grid.Revision()) {
         for (int i = 0; i < grid.Width() * grid.Height(); ++i) {
             const std::uint8_t cost = grid.Costs()[i];
-            const Cell c = grid.CellAt(i);
-            Color color;
-            if (cost == Grid::kWall) {
-                // Solid walls (rock or water), with a lighter rim where they
-                // meet open ground.
-                const bool edge = grid.IsWalkable({c.x - 1, c.y}) || grid.IsWalkable({c.x + 1, c.y}) ||
-                                  grid.IsWalkable({c.x, c.y - 1}) || grid.IsWalkable({c.x, c.y + 1});
-                if (app.water[i])
-                    color = edge ? kWaterEdge : kWater;
-                else
-                    color = edge ? kWallEdge : kWall;
-            } else {
-                color = cost > Grid::kOpen ? kRough : kOpen;
-            }
-            // A little per-cell variation, so terrain doesn't look flat.
-            std::uint32_t hash = static_cast<std::uint32_t>(c.x) * 73856093u ^ static_cast<std::uint32_t>(c.y) * 19349663u;
-            hash = (hash ^ (hash >> 13)) * 0x5bd1e995u;
-            const int shade = static_cast<int>((hash >> 24) % 9) - 4;
-            auto vary = [shade](unsigned char v) { return static_cast<unsigned char>(std::clamp(v + shade, 0, 255)); };
-            app.pixels[i] = {vary(color.r), vary(color.g), vary(color.b), 255};
+            app.pixels[i] = cost == Grid::kWall ? kWall : cost > Grid::kOpen ? kSlow : kOpen;
         }
         UpdateTexture(app.mapTexture, app.pixels.data());
         app.mapTextureRevision = grid.Revision();
@@ -223,8 +198,7 @@ void SetCell(App& app, Cell c, std::uint8_t cost)
         return;
     if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
         return;
-    if (app.grid.SetCost(c, cost))
-        app.water[app.grid.Index(c)] = 0; // drawn walls are rock
+    app.grid.SetCost(c, cost);
 }
 
 // The square of cells the brush covers when centred on `c`.
