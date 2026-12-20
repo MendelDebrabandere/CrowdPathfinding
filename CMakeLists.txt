@@ -46,8 +46,13 @@ if(CROWDPATH_BUILD_VIEWER)
     if(WIN32 AND NOT MSVC)
         target_link_libraries(viewer PRIVATE winmm)
     endif()
-    add_custom_command(TARGET viewer POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:viewer>/assets)
+    # Copy the assets next to the viewer on every build (not only when the
+    # viewer itself is rebuilt), replacing the old copy so removed maps go too.
+    add_custom_target(viewer_assets ALL
+        COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:viewer>/assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:viewer>/assets
+        COMMENT "Copying viewer assets")
+    add_dependencies(viewer viewer_assets)
     if(EMSCRIPTEN)
         set_target_properties(viewer PROPERTIES SUFFIX ".html")
         target_link_options(viewer PRIVATE -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 --preload-file ${CMAKE_SOURCE_DIR}/assets@assets)
