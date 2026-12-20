@@ -232,7 +232,6 @@ On Linux, install raylib's dependencies first:
 | --- | --- |
 | Left drag | Draw walls |
 | Right drag | Erase walls |
-| `Shift` + drag | Place (left) or clear (right) a whole box of walls |
 | `Ctrl` + wheel | Brush size |
 | Wheel | Zoom |
 | Middle drag, or `Space` + drag | Pan |

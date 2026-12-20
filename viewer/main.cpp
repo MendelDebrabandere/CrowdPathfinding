@@ -3,8 +3,7 @@
 // Draw walls, move the goal and watch thousands of agents reroute.
 // Usage: viewer [map.png]   (starter maps live in assets/maps)
 //
-// Controls: left drag draws walls, right drag erases (hold Shift to drag a
-// box), Ctrl + wheel changes the brush size, wheel zooms, middle click moves
+// Controls: left drag draws walls, right drag erases, Ctrl + wheel changes the brush size, wheel zooms, middle click moves
 // the goal, middle drag or Space + drag pans, holding A sprays agents,
 // C clears them, P pauses, Tab switches the view mode, M or 1-6 switch map.
 #include "Map.h"
@@ -83,9 +82,6 @@ struct App {
     bool hasLastPaint = false;
     Cell lastPaint{};
     int brush = 2;          // brush width in cells
-    bool boxDragging = false;
-    bool boxErase = false;
-    Cell boxStart{};
     bool paused = false;
 
     // Middle button: a click moves the goal, a drag pans.
@@ -153,7 +149,6 @@ void RecreateWorld(App& app, LoadedMap map)
     app.mapTextureRevision = 0;
     app.heatTextureRevision = ~0ull;
     app.pixels.resize(static_cast<std::size_t>(app.grid.Width()) * app.grid.Height());
-    app.boxDragging = false;
     FitCamera(app);
     SpawnScattered(app, 3000);
 }
@@ -242,12 +237,6 @@ void Paint(App& app, Vec2 world, std::uint8_t cost)
     app.hasLastPaint = true;
 }
 
-void BoxBounds(Cell a, Cell b, Cell& min, Cell& max)
-{
-    min = {std::min(a.x, b.x), std::min(a.y, b.y)};
-    max = {std::max(a.x, b.x), std::max(a.y, b.y)};
-}
-
 void HandleInput(App& app)
 {
     const Vec2 mouse = FromRl(GetScreenToWorld2D(GetMousePosition(), app.camera));
@@ -287,24 +276,8 @@ void HandleInput(App& app)
         }
     }
 
-    // Walls: left drag draws, right drag erases. With Shift held, dragging
-    // places (or clears) a whole box at once when the button is released.
-    if (shift && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
-        app.boxDragging = true;
-        app.boxErase = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
-        app.boxStart = mouseCell;
-    }
-    if (app.boxDragging) {
-        const bool released = app.boxErase ? IsMouseButtonReleased(MOUSE_BUTTON_RIGHT) : IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
-        if (released) {
-            Cell min, max;
-            BoxBounds(app.boxStart, mouseCell, min, max);
-            for (int y = min.y; y <= max.y; ++y)
-                for (int x = min.x; x <= max.x; ++x)
-                    SetCell(app, {x, y}, app.boxErase ? Grid::kOpen : Grid::kWall);
-            app.boxDragging = false;
-        }
-    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space) {
+    // Walls: left drag draws, right drag erases.
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space) {
         Paint(app, mouse, Grid::kWall);
     } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Paint(app, mouse, Grid::kOpen);
@@ -431,17 +404,12 @@ void DrawWorld(const App& app)
     DrawCircleLinesV(ToRl(nav.Goal()), pulse, kGoal);
     DrawCircleV(ToRl(nav.Goal()), 0.25f, kGoal);
 
-    // Brush preview, or the box being dragged.
+    // Brush preview.
     const Vector2 m = GetScreenToWorld2D(GetMousePosition(), app.camera);
     const Cell mc = Grid::CellAt(FromRl(m));
     Cell min, max;
-    if (app.boxDragging)
-        BoxBounds(app.boxStart, mc, min, max);
-    else
-        BrushBounds(app, mc, min, max);
+    BrushBounds(app, mc, min, max);
     const Rectangle area{float(min.x), float(min.y), float(max.x - min.x + 1), float(max.y - min.y + 1)};
-    if (app.boxDragging)
-        DrawRectangleRec(area, app.boxErase ? Fade(kOpen, 0.6f) : Fade(kWall, 0.6f));
     DrawRectangleLinesEx(area, 1.5f * pixel, Fade(WHITE, 0.6f));
 }
 
@@ -516,7 +484,6 @@ void DrawControls(const App& app)
     const std::vector<Hint> hints = {
         {{{Glyph::MouseLeft}}, "Draw"},
         {{{Glyph::MouseRight}}, "Erase"},
-        {{{Glyph::Key, "Shift"}, {Glyph::Plus}, {Glyph::MouseLeft}}, "Box"},
         {{{Glyph::Key, "Ctrl"}, {Glyph::Plus}, {Glyph::MouseWheel}}, "Brush"},
         {{{Glyph::MouseMiddle}}, "Click goal, drag pan"},
         {{{Glyph::Key, "A"}}, "Hold for agents"},
