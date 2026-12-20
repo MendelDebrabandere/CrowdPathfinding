@@ -179,15 +179,20 @@ TEST(goal_tree_matches_astar)
     }
 }
 
-TEST(integration_field_is_octile_distance_in_open_field)
+TEST(integration_field_is_straight_line_distance_in_open_field)
 {
-    Grid g(20, 20, 10);
+    // Fast marching approximates the true distance in every direction (the
+    // first-order scheme runs a little high on diagonals, most near the goal).
+    Grid g(40, 40, 10);
     FlowField field(g);
     field.Build({0, 0}, std::vector<std::uint8_t>(g.SectorCount(), 1));
     CHECK_NEAR(field.Integration({0, 0}), 0.f, 1e-4f);
     CHECK_NEAR(field.Integration({5, 0}), 5.f, 1e-4f);
-    CHECK_NEAR(field.Integration({3, 3}), 3.f * 1.41421356f, 1e-3f);
-    CHECK_NEAR(field.Integration({19, 10}), 9.f + 10.f * 1.41421356f, 1e-3f);
+    for (Cell c : {Cell{3, 3}, Cell{19, 10}, Cell{39, 39}, Cell{39, 13}}) {
+        const float straight = std::sqrt(float(c.x * c.x + c.y * c.y));
+        CHECK(field.Integration(c) >= straight - 1e-3f);
+        CHECK(field.Integration(c) <= straight * 1.03f + 0.6f);
+    }
 }
 
 TEST(rough_terrain_costs_more)

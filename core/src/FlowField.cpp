@@ -1,12 +1,18 @@
 #include "crowdpath/FlowField.h"
 
-#include "Neighbours.h"
 
 #include <algorithm>
 #include <cmath>
 #include <queue>
 
 namespace crowdpath {
+
+namespace {
+// Fast marching distances run a few percent above the true straight-line
+// distance in diagonal directions; cells within this margin still get the
+// exact line-of-sight test.
+constexpr float kLineOfSightSlack = 1.09f;
+} // namespace
 
 FlowField::FlowField(const Grid& grid)
     : m_Grid{grid}
@@ -43,55 +49,73 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
             open[y * w + x] = m_Grid.IsWalkable({x, y}) && activeSectors[m_Grid.SectorOf({x, y})];
     auto isOpen = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && open[y * w + x]; };
 
-    // 1. Integration field: Dijkstra from the goal through the active sectors.
-    // Diagonal steps need both side cells open, so paths never cut wall corners.
+    // 1. Integration field: the walking cost from every cell to the goal,
+    // found with the fast marching method (Sethian, 1996). It grows outward
+    // from the goal like Dijkstra, but a cell's value is solved from both its
+    // horizontal and its vertical neighbour at once, as if a wave front were
+    // passing over the grid. The result approximates real straight-line
+    // distances in every direction, not just the eight grid directions, so
+    // the walking directions below come out smooth and don't tie.
     std::vector<int> visited;
+    std::vector<std::uint8_t> done(static_cast<std::size_t>(w) * h, 0);
     using Item = std::pair<float, int>;
     std::vector<Item> heapStorage;
     heapStorage.reserve(4096);
     std::priority_queue<Item, std::vector<Item>, std::greater<>> heap(std::greater<>{}, std::move(heapStorage));
+    auto value = [&](int x, int y) {
+        return isOpen(x, y) ? m_Integration[y * w + x] : kUnreached;
+    };
+    // Solves (T - a)^2 + (T - b)^2 = cost^2 for T, where a and b are the
+    // smallest neighbour values along each axis (one-axis update if only one
+    // is usable).
+    auto solve = [&](int x, int y, float cost) {
+        const float a = std::min(value(x - 1, y), value(x + 1, y));
+        const float b = std::min(value(x, y - 1), value(x, y + 1));
+        const float lo = std::min(a, b);
+        const float hi = std::max(a, b);
+        if (hi >= kUnreached || hi - lo >= cost)
+            return lo + cost;
+        const float d = hi - lo;
+        return 0.5f * (lo + hi + std::sqrt(2.f * cost * cost - d * d));
+    };
     m_Integration[m_Grid.Index(goal)] = 0.f;
     heap.push({0.f, m_Grid.Index(goal)});
     while (!heap.empty()) {
         const auto [dist, index] = heap.top();
         heap.pop();
-        if (dist > m_Integration[index])
+        if (done[index] || dist > m_Integration[index])
             continue;
+        done[index] = 1;
         visited.push_back(index);
         const int x = index % w;
         const int y = index / w;
-        // Walking from a neighbour into this cell costs this cell's terrain cost
-        // (the search runs backwards from the goal).
-        const float enterCost = m_Grid.Costs()[index] + (extraCost ? (*extraCost)[index] : 0.f);
-        auto relax = [&](int nx, int ny, float stepLength) {
-            const int ni = ny * w + nx;
-            const float nd = dist + stepLength * enterCost;
+        const int next[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+        for (const auto& n : next) {
+            if (!isOpen(n[0], n[1]))
+                continue;
+            const int ni = n[1] * w + n[0];
+            if (done[ni])
+                continue;
+            // Walking through a cell costs its terrain cost (plus congestion).
+            const float cost = m_Grid.Costs()[ni] + (extraCost ? (*extraCost)[ni] : 0.f);
+            const float nd = solve(n[0], n[1], cost);
             if (nd < m_Integration[ni]) {
                 m_Integration[ni] = nd;
                 heap.push({nd, ni});
             }
-        };
-        const bool l = isOpen(x - 1, y), r = isOpen(x + 1, y), u = isOpen(x, y - 1), d = isOpen(x, y + 1);
-        if (l) relax(x - 1, y, 1.f);
-        if (r) relax(x + 1, y, 1.f);
-        if (u) relax(x, y - 1, 1.f);
-        if (d) relax(x, y + 1, 1.f);
-        if (l && u && isOpen(x - 1, y - 1)) relax(x - 1, y - 1, kSqrt2);
-        if (r && u && isOpen(x + 1, y - 1)) relax(x + 1, y - 1, kSqrt2);
-        if (l && d && isOpen(x - 1, y + 1)) relax(x - 1, y + 1, kSqrt2);
-        if (r && d && isOpen(x + 1, y + 1)) relax(x + 1, y + 1, kSqrt2);
+        }
     }
 
-    // 2. Line of sight. A cell can only see the goal if its walking cost equals
-    // the obstacle-free octile distance, so the (expensive) ray test is skipped
-    // for every cell that had to walk around something (a wall, rough terrain
-    // or a crowd).
+    // 2. Line of sight. A cell can only see the goal if its walking cost is
+    // (about) the straight-line distance, so the (expensive) ray test is
+    // skipped for every cell that had to walk around something (a wall, rough
+    // terrain or a crowd).
     for (int index : visited) {
         const Cell c = m_Grid.CellAt(index);
         const float dx = static_cast<float>(std::abs(c.x - goal.x));
         const float dy = static_cast<float>(std::abs(c.y - goal.y));
-        const float octile = std::max(dx, dy) + (kSqrt2 - 1.f) * std::min(dx, dy);
-        if (m_Integration[index] <= octile + 1e-3f && LineOfSight(c, goal))
+        const float straight = std::sqrt(dx * dx + dy * dy);
+        if (m_Integration[index] <= straight * kLineOfSightSlack + 1.f && LineOfSight(c, goal))
             m_LineOfSight[index] = 1;
     }
 
@@ -105,15 +129,28 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
             m_Direction[index] = (Grid::CellCenter(goal) - Grid::CellCenter(c)).Normalized();
             continue;
         }
-        float best = m_Integration[index];
-        Vec2 dir{};
-        ForEachNeighbour(m_Grid, c, [&](Cell n, float) {
-            const float v = m_Integration[m_Grid.Index(n)];
-            if (v < best) {
-                best = v;
-                dir = Vec2{static_cast<float>(n.x - c.x), static_cast<float>(n.y - c.y)}.Normalized();
-            }
-        });
+        // Otherwise walk down the slope of the integration field. Along each
+        // axis take the steeper downhill side (one-sided differences, so walls
+        // and unreached cells are never used).
+        const int x = c.x;
+        const int y = c.y;
+        const float here = m_Integration[index];
+        auto downhill = [&](float minus, float plus) {
+            if (plus < minus && plus < here)
+                return here - plus;
+            if (minus < here)
+                return -(here - minus);
+            return 0.f;
+        };
+        Vec2 dir{downhill(value(x - 1, y), value(x + 1, y)), downhill(value(x, y - 1), value(x, y + 1))};
+        // Don't aim diagonally into the corner of a wall: keep the main axis.
+        if (dir.x != 0.f && dir.y != 0.f && !isOpen(x + (dir.x > 0.f ? 1 : -1), y + (dir.y > 0.f ? 1 : -1))) {
+            if (std::abs(dir.x) >= std::abs(dir.y))
+                dir.y = 0.f;
+            else
+                dir.x = 0.f;
+        }
+        dir = dir.Normalized();
         m_Direction[index] = dir;
     }
 }
