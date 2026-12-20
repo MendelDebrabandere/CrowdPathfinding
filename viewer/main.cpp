@@ -579,7 +579,7 @@ void Frame()
 
     if (!app.paused) {
         const float dt = std::min(GetFrameTime(), 1.f / 30.f);
-        app.navigator->Update(app.crowd->Positions(), app.crowd->Velocities());
+        app.navigator->Update(app.crowd->Positions());
         app.crowd->Update(dt, *app.navigator);
     }
     UpdateTextures(app);

@@ -9,21 +9,28 @@
 
 namespace crowdpath {
 
-// Congestion-aware routing (the idea behind "continuum crowds"): cells with
-// more agents than they comfortably hold cost more to walk through, so a
-// narrow shortcut that is jammed looks longer than a free detour and the crowd
-// spreads over both. Only agents that are held up count (a dense crowd that
-// flows freely is fine), and the density is blurred over neighbouring cells
-// and smoothed over time so routes don't flicker.
+// Congestion-aware routing with queues. Every bottleneck (the narrowest
+// opening on a path) keeps a queue: the agents whose path runs through it,
+// lined up by how far they still have to walk. While an agent walks one step,
+// `throughput * width` agents get through the opening ahead of it; if more
+// than that stand at that distance, the rest have to wait. That wait is added
+// to the cells they stand in, so the walking cost from the back of a long
+// stream includes the whole wait ahead of it, and a detour that is a few
+// seconds longer wins when the queue is longer than that.
+// Because the queue counts the agents that are *going* through an opening
+// (not only the ones jammed in front of it), a group that switches to a
+// detour takes its share of the wait along, and the route it left doesn't
+// suddenly look free again.
 struct CongestionSettings {
     bool enabled = true;
-    float comfortableDensity = 1.0f; // agents per cell before a cell counts as crowded
-    float freeSpeed = 4.f;           // agents at least this fast (cells/s) don't count as jammed
-    float costPerAgent = 3.f;        // extra walking cost per agent above that
+    float throughput = 5.f;          // agents that pass one cell of opening width while walking one cell
+    int wideOpening = 32;            // openings at least this wide are never a bottleneck
     float maxCost = 24.f;            // cap on the extra cost of one cell
-    float goalClearRadius = 3.f;     // no penalty this close to the goal (agents gather there)
-    float smoothing = 0.5f;          // weight of the newest density sample (0..1)
-    int refreshFrames = 10;          // density sampled into costs every N frames
+    float goalClearRadius = 3.f;     // agents gather at the goal: openings this close don't queue
+    float switchMargin = 0.2f;       // a cell's wait only changes once it is this much (share) off,
+                                     // so routes stay put until another one is clearly better
+    float smoothing = 0.5f;          // how far a changed wait moves toward its new value (0..1)
+    int refreshFrames = 10;          // queues are re-counted every N frames
     float rebuildThreshold = 1.f;    // flow field rebuilt only if a cell's cost changed this much
     double fieldBudgetMsPerFrame = 0.5; // average time per frame those rebuilds may take
     int rerouteFrames = 60;          // sector routes re-planned every N frames
@@ -54,9 +61,8 @@ public:
     Vec2 Goal() const { return m_Goal; }
     Cell GoalCell() const { return Grid::CellAt(m_Goal); }
 
-    // Call once per frame with all agent positions (before moving them), and
-    // their velocities if available (used to tell a jam from a moving crowd).
-    void Update(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities = {});
+    // Call once per frame with all agent positions (before moving them).
+    void Update(const std::vector<Vec2>& agentPositions);
 
     // Route lookups stop once this much time was spent in one update and
     // continue in the next, so moving the goal for a huge crowd never causes
@@ -65,9 +71,11 @@ public:
     void SetLookupBudgetMs(double ms) { m_LookupBudgetMs = ms; }
 
     CongestionSettings& Congestion() { return m_Congestion; }
-    // Smoothed agents per cell, and the extra cost the field uses for it.
-    const std::vector<float>& Density() const { return m_Density; }
-    const std::vector<float>& CongestionCost() const { return m_CongestionCost; }
+    // Per cell: the wait (in cells of walking) that its place in the queue
+    // of the narrowest opening ahead adds. Summed along a path, it is the wait.
+    const std::vector<float>& QueueCost() const { return m_QueueCost; }
+    // Per cell: the narrowest opening on its path (cell index, -1 = none).
+    const std::vector<int>& Bottleneck() const { return m_Bottleneck; }
 
     Vec2 SampleFlow(Vec2 world) const { return m_Field.Sample(world); }
     bool CanReachGoal(Vec2 world) const { return m_Field.Covers(Grid::CellAt(world)); }
@@ -79,7 +87,12 @@ public:
 
 private:
     void Reset();
-    void UpdateCongestion(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities);
+    void UpdateCongestion(const std::vector<Vec2>& agentPositions);
+    void MeasureOpenings();
+    void FindBottlenecks();
+    int LowestNeighbour(int index) const;
+    void MarkUsedSectors(const std::vector<Vec2>& agentPositions, std::vector<std::uint8_t>& sectors) const;
+    float UpdateQueues(const std::vector<Vec2>& agentPositions); // returns the biggest cost change
 
     const Grid& m_Grid;
     SectorGraph m_Graph;
@@ -93,11 +106,19 @@ private:
     int m_FramesSinceFieldBuild{0};
 
     CongestionSettings m_Congestion;
-    std::vector<float> m_DensitySum;     // agents counted per cell since the last refresh
-    int m_DensityFrames{0};
-    std::vector<float> m_Density;
-    std::vector<float> m_Sample;         // scratch: this refresh's (blurred) density
-    std::vector<float> m_CongestionCost;
+    int m_FramesSinceQueues{0};
+    std::vector<std::uint8_t> m_RunX;    // per cell: open cells in its row between walls (capped)
+    std::vector<std::uint8_t> m_RunY;    // same for its column
+    std::uint64_t m_OpeningsRevision{0};
+    std::vector<int> m_Bottleneck;       // per cell: narrowest opening ahead (cell index)
+    std::uint64_t m_BottleneckFieldRevision{0};
+    std::vector<float> m_BottleneckWidth;
+    std::vector<int> m_Steps;            // per cell: steps to that opening
+    std::vector<int> m_LineStart;        // per bottleneck cell: where its line starts in m_Lines
+    std::vector<int> m_LineLength;
+    std::vector<std::pair<int, int>> m_LineList; // (bottleneck cell, line length)
+    std::vector<float> m_Lines;          // all queues: agents (then wait) per step of distance
+    std::vector<float> m_QueueCost;      // what the field adds per cell
     bool m_HasCongestion{false};
     bool m_CongestionChanged{false};
     double m_LastFieldMs{0.0};
@@ -106,6 +127,7 @@ private:
     std::size_t m_RerouteCursor{0};
     std::vector<Cell> m_RerouteCells;       // one agent cell per occupied sector
     std::vector<std::uint8_t> m_NextActive; // sectors of the routes being re-planned
+    std::vector<std::uint8_t> m_Rerouted;   // sectors on a route found in this re-plan
 
     NavigatorStats m_Stats;
 };

@@ -40,6 +40,8 @@ public:
     int Size() const { return static_cast<int>(m_Position.size()); }
     const std::vector<Vec2>& Positions() const { return m_Position; }
     const std::vector<Vec2>& Velocities() const { return m_Velocity; }
+    // A number that stays with each agent while the arrays are re-ordered.
+    const std::vector<std::uint32_t>& Ids() const { return m_Id; }
     CrowdSettings& Settings() { return m_Settings; }
     const CrowdSettings& Settings() const { return m_Settings; }
 
@@ -53,6 +55,8 @@ private:
     CrowdSettings m_Settings;
     std::vector<Vec2> m_Position;
     std::vector<Vec2> m_Velocity;
+    std::vector<std::uint32_t> m_Id;
+    std::uint32_t m_NextId{0};
 
     // Spatial hash with one bucket per grid cell. After SortIntoBuckets the
     // agents of bucket b are m_BucketStart[b] .. m_BucketStart[b + 1] - 1.
@@ -62,6 +66,7 @@ private:
     std::vector<int> m_Cursor;
     std::vector<Vec2> m_ScratchPosition;
     std::vector<Vec2> m_ScratchVelocity;
+    std::vector<std::uint32_t> m_ScratchId;
 };
 
 } // namespace crowdpath

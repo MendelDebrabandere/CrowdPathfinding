@@ -298,7 +298,7 @@ TEST(crowd_reaches_goal_without_entering_walls)
     CHECK(crowd.Size() == 50);
 
     for (int frame = 0; frame < 60 * 20; ++frame) {
-        nav.Update(crowd.Positions(), crowd.Velocities());
+        nav.Update(crowd.Positions());
         crowd.Update(1.f / 60.f, nav);
         bool allOnOpenCells = true;
         for (const Vec2& p : crowd.Positions())
@@ -361,7 +361,7 @@ TEST(congestion_spreads_crowd_over_both_openings)
         nav.SetGoal({35.5f, 5.5f});
         usedWide = 0;
         for (int frame = 0; frame < 60 * 40; ++frame) {
-            nav.Update(crowd.Positions(), crowd.Velocities());
+            nav.Update(crowd.Positions());
             crowd.Update(1.f / 60.f, nav);
             int through = 0, wide = 0;
             for (const Vec2& p : crowd.Positions()) {
@@ -381,6 +381,64 @@ TEST(congestion_spreads_crowd_over_both_openings)
                 without / 60.0, with / 60.0, wideWithout, wideWith);
     CHECK(wideWith > 2 * wideWithout);
     CHECK(with < without * 3 / 4);
+}
+
+TEST(queues_route_around_a_gap_inside_a_sector_without_switching_back)
+{
+    // A long stream heading for a one-cell gap in the middle of a sector,
+    // with a wide opening farther away. The queue in front of the gap sends
+    // the back of the stream to the wide opening, and once an agent has
+    // picked a route it keeps it.
+    auto run = [](bool congestion, int& switchedBack) {
+        Grid g(80, 30, 10);
+        for (int y = 0; y < 30; ++y)
+            if (y != 5 && !(y >= 20 && y <= 27))
+                g.SetCost({45, y}, Grid::kWall);
+        Navigator nav(g);
+        nav.Congestion().enabled = congestion;
+        Crowd crowd(g);
+        for (int x = 4; x <= 40; x += 4)
+            crowd.AddCluster({static_cast<float>(x), 5.f}, 80, 3.f, static_cast<std::uint32_t>(x));
+        nav.SetGoal({70.5f, 5.5f});
+        // Which opening each agent's path leads to, sampled twice a second.
+        auto choice = [&](Vec2 p) {
+            for (int i = 0; i < 400 && p.x < 45.5f; ++i)
+                p += nav.SampleFlow(p) * 0.5f;
+            return p.x < 45.5f ? -1 : (p.y < 12.f ? 0 : 1);
+        };
+        std::vector<int> last(crowd.Size(), -1), switches(crowd.Size(), 0);
+        for (int frame = 0; frame < 60 * 40; ++frame) {
+            nav.Update(crowd.Positions());
+            crowd.Update(1.f / 60.f, nav);
+            const auto& pos = crowd.Positions();
+            int through = 0;
+            for (const Vec2& p : pos)
+                through += p.x > 46.f;
+            if (frame % 30 == 0)
+                for (std::size_t i = 0; i < pos.size(); ++i) {
+                    if (pos[i].x > 44.f)
+                        continue;
+                    const int id = static_cast<int>(crowd.Ids()[i]);
+                    const int c = choice(pos[i]);
+                    if (c >= 0 && last[id] >= 0 && c != last[id])
+                        ++switches[id];
+                    if (c >= 0)
+                        last[id] = c;
+                }
+            if (through >= crowd.Size() * 9 / 10) {
+                switchedBack = static_cast<int>(std::count_if(switches.begin(), switches.end(), [](int n) { return n >= 2; }));
+                return frame;
+            }
+        }
+        return 60 * 40;
+    };
+    int ignore = 0, switchedBack = 0;
+    const int without = run(false, ignore);
+    const int with = run(true, switchedBack);
+    std::printf("  90%% through: %.1f s without queues, %.1f s with; %d of 800 agents switched route and back\n",
+                without / 60.0, with / 60.0, switchedBack);
+    CHECK(with < without * 2 / 3);
+    CHECK(switchedBack < 800 / 50);
 }
 
 int main()

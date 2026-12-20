@@ -26,6 +26,7 @@ void FlowField::Clear()
     m_Integration.assign(n, kUnreached);
     m_Direction.assign(n, Vec2{});
     m_LineOfSight.assign(n, 0);
+    m_Order.clear();
     m_MaxIntegration = 0.f;
     ++m_Revision;
 }
@@ -56,7 +57,7 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
     // passing over the grid. The result approximates real straight-line
     // distances in every direction, not just the eight grid directions, so
     // the walking directions below come out smooth and don't tie.
-    std::vector<int> visited;
+    std::vector<int>& visited = m_Order;
     std::vector<std::uint8_t> done(static_cast<std::size_t>(w) * h, 0);
     using Item = std::pair<float, int>;
     std::vector<Item> heapStorage;

@@ -30,9 +30,12 @@ public:
 
     bool Covers(Cell c) const { return m_Grid.InBounds(c) && m_Integration[m_Grid.Index(c)] < kUnreached; }
     float Integration(Cell c) const { return m_Integration[m_Grid.Index(c)]; }
+    const std::vector<float>& Integrations() const { return m_Integration; }
     Vec2 Direction(Cell c) const { return m_Direction[m_Grid.Index(c)]; }
     bool HasLineOfSight(Cell c) const { return m_LineOfSight[m_Grid.Index(c)] != 0; }
     float MaxIntegration() const { return m_MaxIntegration; }
+    // The covered cells, from the goal outward (increasing integration).
+    const std::vector<int>& Order() const { return m_Order; }
     // Bumped every time the field changes (useful for redrawing overlays).
     std::uint64_t Revision() const { return m_Revision; }
 
@@ -51,6 +54,7 @@ private:
     std::vector<float> m_Integration;
     std::vector<Vec2> m_Direction;
     std::vector<std::uint8_t> m_LineOfSight;
+    std::vector<int> m_Order;
     float m_MaxIntegration{};
     std::uint64_t m_Revision{0};
 };

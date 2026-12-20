@@ -18,6 +18,7 @@ void Crowd::Add(Vec2 position)
 {
     m_Position.push_back(position);
     m_Velocity.push_back({});
+    m_Id.push_back(m_NextId++);
 }
 
 void Crowd::AddCluster(Vec2 centre, int count, float spread, std::uint32_t seed)
@@ -38,6 +39,7 @@ void Crowd::Clear()
 {
     m_Position.clear();
     m_Velocity.clear();
+    m_Id.clear();
 }
 
 int Crowd::BucketOf(Vec2 p) const
@@ -65,13 +67,16 @@ void Crowd::SortIntoBuckets()
     m_Cursor.assign(m_BucketStart.begin(), m_BucketStart.end() - 1);
     m_ScratchPosition.resize(n);
     m_ScratchVelocity.resize(n);
+    m_ScratchId.resize(n);
     for (int i = 0; i < n; ++i) {
         const int slot = m_Cursor[m_Bucket[i]]++;
         m_ScratchPosition[slot] = m_Position[i];
         m_ScratchVelocity[slot] = m_Velocity[i];
+        m_ScratchId[slot] = m_Id[i];
     }
     m_Position.swap(m_ScratchPosition);
     m_Velocity.swap(m_ScratchVelocity);
+    m_Id.swap(m_ScratchId);
 }
 
 void Crowd::Update(float dt, const Navigator& navigator)

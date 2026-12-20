@@ -26,9 +26,7 @@ Navigator::Navigator(const Grid& grid)
     , m_Field{grid}
 {
     const std::size_t cells = static_cast<std::size_t>(grid.Width()) * grid.Height();
-    m_DensitySum.assign(cells, 0.f);
-    m_Density.assign(cells, 0.f);
-    m_CongestionCost.assign(cells, 0.f);
+    m_QueueCost.assign(cells, 0.f);
     Reset();
 }
 
@@ -48,85 +46,37 @@ void Navigator::Reset()
     m_FieldBuilt = false;
     m_Rerouting = false;
     m_FramesSinceReroute = 0;
+    // Queues belong to the old goal (or the old walls); they are counted
+    // again within a few frames.
+    std::fill(m_QueueCost.begin(), m_QueueCost.end(), 0.f);
+    m_HasCongestion = false;
+    m_Graph.SetPortalPenalties({});
 }
 
-void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities)
+void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions)
 {
     const CongestionSettings& cs = m_Congestion;
     if (!cs.enabled) {
         if (m_HasCongestion) {
-            std::fill(m_CongestionCost.begin(), m_CongestionCost.end(), 0.f);
-            std::fill(m_Density.begin(), m_Density.end(), 0.f);
+            std::fill(m_QueueCost.begin(), m_QueueCost.end(), 0.f);
             m_Graph.SetPortalPenalties({});
             m_HasCongestion = false;
             m_FieldDirty = true;
         }
         return;
     }
-
-    // Counting is cheap; the expensive part (rebuilding the field with the new
-    // costs) only happens every refreshFrames frames.
-    const bool haveVelocities = agentVelocities.size() == agentPositions.size();
-    const float invFreeSpeed = cs.freeSpeed > 0.f ? 1.f / cs.freeSpeed : 0.f;
-    for (std::size_t i = 0; i < agentPositions.size(); ++i) {
-        const Cell c = Grid::CellAt(agentPositions[i]);
-        if (!m_Grid.InBounds(c))
-            continue;
-        // A held-up agent counts fully, one walking at free speed not at all.
-        const float weight = haveVelocities ? std::clamp(1.f - agentVelocities[i].Length() * invFreeSpeed, 0.f, 1.f) : 1.f;
-        m_DensitySum[m_Grid.Index(c)] += weight;
-    }
-    if (++m_DensityFrames < std::max(1, cs.refreshFrames))
+    // The queues are re-counted every refreshFrames frames; the expensive
+    // part (rebuilding the field with the new costs) only when they changed.
+    if (++m_FramesSinceQueues < std::max(1, cs.refreshFrames))
         return;
+    m_FramesSinceQueues = 0;
 
-    const float invFrames = 1.f / static_cast<float>(m_DensityFrames);
-    const float blend = std::clamp(cs.smoothing, 0.f, 1.f);
-    const float clearSq = cs.goalClearRadius * cs.goalClearRadius;
-    const int w = m_Grid.Width();
-    const int h = m_Grid.Height();
-    // Blur over the 3x3 neighbourhood: one agent more or less in a cell
-    // shouldn't flip a route, and the cost rises smoothly toward a jam.
-    m_Sample.assign(m_Density.size(), 0.f);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const int i = y * w + x;
-            if (!m_Grid.IsWalkable({x, y}))
-                continue;
-            float sum = 0.f;
-            int cells = 0;
-            for (int ny = std::max(0, y - 1); ny <= std::min(h - 1, y + 1); ++ny)
-                for (int nx = std::max(0, x - 1); nx <= std::min(w - 1, x + 1); ++nx)
-                    if (m_Grid.IsWalkable({nx, ny})) {
-                        sum += m_DensitySum[ny * w + nx];
-                        ++cells;
-                    }
-            m_Sample[i] = sum / static_cast<float>(cells) * invFrames;
-        }
-    }
-    std::fill(m_DensitySum.begin(), m_DensitySum.end(), 0.f);
-
-    bool any = false;
-    float biggestChange = 0.f;
-    for (std::size_t i = 0; i < m_Density.size(); ++i) {
-        m_Density[i] += (m_Sample[i] - m_Density[i]) * blend;
-        float cost = 0.f;
-        if (m_Density[i] > cs.comfortableDensity) {
-            const Vec2 centre = Grid::CellCenter({static_cast<int>(i) % w, static_cast<int>(i) / w});
-            if ((centre - m_Goal).LengthSq() > clearSq)
-                cost = std::min(cs.maxCost, cs.costPerAgent * (m_Density[i] - cs.comfortableDensity));
-        }
-        biggestChange = std::max(biggestChange, std::abs(cost - m_CongestionCost[i]));
-        m_CongestionCost[i] = cost;
-        any = any || cost > 0.f;
-    }
-    m_DensityFrames = 0;
-    m_HasCongestion = any;
-    // A rebuild is only worth it when the costs changed noticeably; a steady
-    // jam settles and then costs nothing.
-    if (biggestChange >= cs.rebuildThreshold)
+    if (UpdateQueues(agentPositions) >= cs.rebuildThreshold)
         m_CongestionChanged = true;
+    const bool any = std::any_of(m_QueueCost.begin(), m_QueueCost.end(), [](float c) { return c > 0.f; });
+    m_HasCongestion = any;
 
-    // Portal penalties for the high-level search: the average congestion of
+    // Portal penalties for the high-level search: the average queue cost of
     // the window on both sides, times half a sector (roughly how far a queue
     // in front of a jammed portal reaches into the sector).
     const auto& portals = m_Graph.Portals();
@@ -142,7 +92,7 @@ void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions, const 
             float sum = 0.f;
             int count = 0;
             for (Cell a = portal.firstA;; a.x += sx, a.y += sy) {
-                sum += m_CongestionCost[m_Grid.Index(a)] + m_CongestionCost[m_Grid.Index({a.x + ox, a.y + oy})];
+                sum += m_QueueCost[m_Grid.Index(a)] + m_QueueCost[m_Grid.Index({a.x + ox, a.y + oy})];
                 count += 2;
                 if (a == portal.lastA)
                     break;
@@ -153,7 +103,230 @@ void Navigator::UpdateCongestion(const std::vector<Vec2>& agentPositions, const 
     m_Graph.SetPortalPenalties(std::move(penalties));
 }
 
-void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vector<Vec2>& agentVelocities)
+int Navigator::LowestNeighbour(int index) const
+{
+    // The neighbour (of four) a path from this cell steps to: the lowest one.
+    const std::vector<float>& value = m_Field.Integrations();
+    const int w = m_Grid.Width();
+    const int x = index % w;
+    const int y = index / w;
+    int down = -1;
+    float lowest = value[index];
+    auto consider = [&](int n) {
+        if (value[n] < lowest) {
+            lowest = value[n];
+            down = n;
+        }
+    };
+    if (x > 0)
+        consider(index - 1);
+    if (x + 1 < w)
+        consider(index + 1);
+    if (y > 0)
+        consider(index - w);
+    if (y + 1 < m_Grid.Height())
+        consider(index + w);
+    return down;
+}
+
+void Navigator::MarkUsedSectors(const std::vector<Vec2>& agentPositions, std::vector<std::uint8_t>& sectors) const
+{
+    if (!m_FieldBuilt)
+        return;
+    // Follow every agent's path down the field (all at once: farthest cells
+    // first, each passing its mark on to its lowest neighbour).
+    std::vector<std::uint8_t> used(static_cast<std::size_t>(m_Grid.Width()) * m_Grid.Height(), 0);
+    for (const Vec2& pos : agentPositions) {
+        const Cell c = Grid::CellAt(pos);
+        if (m_Field.Covers(c))
+            used[m_Grid.Index(c)] = 1;
+    }
+    const auto& order = m_Field.Order();
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        if (!used[*it])
+            continue;
+        const Cell c = m_Grid.CellAt(*it);
+        sectors[m_Grid.SectorOf(c)] = 1;
+        const int down = LowestNeighbour(*it);
+        if (down >= 0)
+            used[down] = 1;
+    }
+}
+
+void Navigator::MeasureOpenings()
+{
+    // How wide the open space around each cell is, along its row and its
+    // column. Across the walking direction, that is the width of the opening
+    // a crowd has to squeeze through there.
+    const int w = m_Grid.Width();
+    const int h = m_Grid.Height();
+    const int cap = std::clamp(m_Congestion.wideOpening, 1, 255);
+    m_RunX.assign(static_cast<std::size_t>(w) * h, 0);
+    m_RunY.assign(static_cast<std::size_t>(w) * h, 0);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w;) {
+            if (!m_Grid.IsWalkable({x, y})) {
+                ++x;
+                continue;
+            }
+            int end = x;
+            while (end < w && m_Grid.IsWalkable({end, y}))
+                ++end;
+            for (int i = x; i < end; ++i)
+                m_RunX[y * w + i] = static_cast<std::uint8_t>(std::min(end - x, cap));
+            x = end;
+        }
+    }
+    for (int x = 0; x < w; ++x) {
+        for (int y = 0; y < h;) {
+            if (!m_Grid.IsWalkable({x, y})) {
+                ++y;
+                continue;
+            }
+            int end = y;
+            while (end < h && m_Grid.IsWalkable({x, end}))
+                ++end;
+            for (int i = y; i < end; ++i)
+                m_RunY[i * w + x] = static_cast<std::uint8_t>(std::min(end - y, cap));
+            y = end;
+        }
+    }
+    m_OpeningsRevision = m_Grid.Revision();
+}
+
+void Navigator::FindBottlenecks()
+{
+    // Walk the field from the goal outward. Every cell steps to its lowest
+    // neighbour, and finds the narrowest opening on its way to the goal: its
+    // own, if that is narrower than the one the next cell found.
+    const CongestionSettings& cs = m_Congestion;
+    const std::size_t cells = static_cast<std::size_t>(m_Grid.Width()) * m_Grid.Height();
+    const float wide = static_cast<float>(cs.wideOpening);
+    const float clearSq = 4.f * cs.goalClearRadius * cs.goalClearRadius;
+    m_BottleneckFieldRevision = m_Field.Revision();
+    m_Bottleneck.assign(cells, -1);
+    m_BottleneckWidth.assign(cells, wide);
+    m_Steps.assign(cells, 0);
+    for (int i : m_Field.Order()) {
+        const int down = LowestNeighbour(i);
+        if (down < 0)
+            continue; // the goal
+        const Cell c = m_Grid.CellAt(i);
+        // The opening is measured across the walking direction.
+        const Vec2 dir = m_Field.Direction(c);
+        float width = std::abs(dir.x) * m_RunY[i] + std::abs(dir.y) * m_RunX[i];
+        if ((Grid::CellCenter(c) - m_Goal).LengthSq() < clearSq)
+            width = wide; // agents gather at the goal; that's no queue
+        if (width < m_BottleneckWidth[down]) {
+            m_Bottleneck[i] = i;
+            m_BottleneckWidth[i] = width;
+            m_Steps[i] = 0;
+        } else {
+            m_Bottleneck[i] = m_Bottleneck[down];
+            m_BottleneckWidth[i] = m_BottleneckWidth[down];
+            m_Steps[i] = m_Steps[down] + 1;
+        }
+    }
+}
+
+float Navigator::UpdateQueues(const std::vector<Vec2>& agentPositions)
+{
+    const CongestionSettings& cs = m_Congestion;
+    const std::size_t cells = static_cast<std::size_t>(m_Grid.Width()) * m_Grid.Height();
+    if (!m_FieldBuilt)
+        return 0.f;
+    if (m_OpeningsRevision != m_Grid.Revision()) {
+        MeasureOpenings();
+        m_BottleneckFieldRevision = 0;
+    }
+
+    if (m_BottleneckFieldRevision != m_Field.Revision())
+        FindBottlenecks();
+
+    // 1. Line up each bottleneck's agents by distance: line[d] is how many
+    // are d steps away from it.
+    m_LineStart.resize(cells, -1);
+    m_LineLength.resize(cells, 0);
+    for (const auto& line : m_LineList)
+        m_LineStart[line.first] = -1;
+    m_LineList.clear();
+    m_Lines.clear();
+    auto& lines = m_LineList;
+    for (int pass = 0; pass < 2; ++pass) {
+        // First pass: which bottlenecks have agents, and how long each line
+        // is. Second pass: count the agents into their lines.
+        for (const Vec2& pos : agentPositions) {
+            const Cell c = Grid::CellAt(pos);
+            if (!m_Field.Covers(c))
+                continue;
+            const int i = m_Grid.Index(c);
+            const int b = m_Bottleneck[i];
+            if (b < 0)
+                continue;
+            if (pass == 1) {
+                m_Lines[m_LineStart[b] + m_Steps[i]] += 1.f;
+            } else if (m_LineStart[b] == -1) {
+                m_LineStart[b] = -2;
+                m_LineLength[b] = m_Steps[i] + 2;
+                lines.push_back({b, 0});
+            } else {
+                m_LineLength[b] = std::max(m_LineLength[b], m_Steps[i] + 2);
+            }
+        }
+        if (pass == 0)
+            for (auto& [b, length] : lines) {
+                length = m_LineLength[b];
+                m_LineStart[b] = static_cast<int>(m_Lines.size());
+                m_Lines.resize(m_Lines.size() + length, 0.f);
+            }
+    }
+
+    // 2. While an agent walks one step, throughput * width agents pass the
+    // opening ahead of it. If more than that stand at one distance, the rest
+    // wait: each extra agent costs 1 / (throughput * width) steps. That wait
+    // goes on the cells at that distance, so walking from the back of the
+    // line to the opening adds up the whole wait ahead. (The counts are
+    // averaged over three neighbouring distances: a crowd never lines up
+    // exactly.)
+    std::vector<float> wait;
+    for (const auto& [b, length] : lines) {
+        float* line = &m_Lines[m_LineStart[b]];
+        const float perStep = cs.throughput * std::max(1.f, m_BottleneckWidth[b]);
+        wait.assign(length, 0.f);
+        for (int d = 0; d < length; ++d) {
+            const float before = d > 0 ? line[d - 1] : 0.f;
+            const float after = d + 1 < length ? line[d + 1] : 0.f;
+            wait[d] = std::max(0.f, (before + line[d] + after) / 3.f / perStep - 1.f);
+        }
+        std::copy(wait.begin(), wait.end(), line);
+    }
+
+    const float blend = std::clamp(cs.smoothing, 0.f, 1.f);
+    float biggestChange = 0.f;
+    for (std::size_t i = 0; i < cells; ++i) {
+        float target = 0.f;
+        const int b = m_Bottleneck[i];
+        if (b >= 0 && m_LineStart[b] >= 0) {
+            const std::size_t at = static_cast<std::size_t>(m_LineStart[b]) + m_Steps[i];
+            if (m_Steps[i] < m_LineLength[b])
+                target = std::min(cs.maxCost, m_Lines[at]);
+        }
+        // Small changes are ignored, so a route stays put until the other one
+        // is clearly better; then the cost moves toward the new value.
+        const float current = m_QueueCost[i];
+        const float diff = std::abs(target - current);
+        if (diff > cs.switchMargin * std::max(target, current)) {
+            float next = current + (target - current) * blend;
+            if (target == 0.f && next < 0.1f)
+                next = 0.f; // a queue that is gone, is gone
+            m_QueueCost[i] = next;
+            biggestChange = std::max(biggestChange, std::abs(next - current));
+        }
+    }
+    return biggestChange;
+}
+
+void Navigator::Update(const std::vector<Vec2>& agentPositions)
 {
     m_Stats.pathQueriesLastUpdate = 0;
     m_Stats.pathMs = 0.0;
@@ -177,7 +350,7 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vecto
         m_FieldDirty = true;
     }
 
-    UpdateCongestion(agentPositions, agentVelocities);
+    UpdateCongestion(agentPositions);
     ++m_FramesSinceFieldBuild;
 
     // Every so often, re-plan all routes with the current portal penalties, so
@@ -189,8 +362,13 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vecto
         m_Graph.BuildGoalTree(goal);
         m_Rerouting = true;
         m_RerouteCursor = 0;
+        m_Rerouted.assign(m_Grid.SectorCount(), 0);
         m_NextActive.assign(m_Grid.SectorCount(), 0);
         m_NextActive[m_Grid.SectorOf(goal)] = 1;
+        // Routes that agents are walking keep their sectors: a detour stays
+        // open for as long as someone is on it, even when the queue it avoids
+        // looks short now (because everyone took the detour).
+        MarkUsedSectors(agentPositions, m_NextActive);
         m_FramesSinceReroute = 0;
         // One cell per occupied sector is enough: everyone in a sector shares
         // the route from there. (The agents themselves get re-ordered every
@@ -263,11 +441,13 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vecto
     if (m_Rerouting && !m_Stats.lookupsPending) {
         for (; m_RerouteCursor < m_RerouteCells.size(); ++m_RerouteCursor) {
             const Cell c = m_RerouteCells[m_RerouteCursor];
-            if (m_NextActive[m_Grid.SectorOf(c)] || m_Unreachable.count(m_Grid.Index(c)))
+            // Agents in a sector that an earlier route of this re-plan runs
+            // through follow that route from there.
+            if (m_Rerouted[m_Grid.SectorOf(c)] || m_Unreachable.count(m_Grid.Index(c)))
                 continue;
             if (outOfBudget())
                 break;
-            route(c, m_NextActive, nullptr);
+            route(c, m_NextActive, &m_Rerouted);
         }
         if (m_RerouteCursor >= m_RerouteCells.size()) {
             if (m_NextActive != m_Active) {
@@ -294,7 +474,7 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions, const std::vecto
                        (m_CongestionChanged && rebuildDue(m_Congestion.fieldBudgetMsPerFrame));
     if (build) {
         const auto fieldStart = Clock::now();
-        m_Field.Build(goal, m_Active, m_HasCongestion ? &m_CongestionCost : nullptr);
+        m_Field.Build(goal, m_Active, m_HasCongestion ? &m_QueueCost : nullptr);
         m_Stats.fieldMs = MsSince(fieldStart);
         m_LastFieldMs = m_Stats.fieldMs;
         m_FieldDirty = false;
