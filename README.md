@@ -164,25 +164,58 @@ directly (no springs), which keeps the movement smooth and stable.
 
 ## Avoiding traffic jams
 
-The shortest route isn't always the fastest one. When a crowd heads for a narrow gap, everyone
-squeezes into it and the agents at the back wait, even if a wider opening a little farther away is
-completely free.
+The shortest route isn't always the fastest. If everyone heads for a one-cell gap, the agents at
+the back wait a long time, while a wider opening a little farther away is free.
 
-So the navigator also keeps track of **congestion**. Every frame it counts, per cell, the agents
-that are being held up (agents walking at full speed don't count, so a crowd that flows freely is
-fine). That count is blurred over neighbouring cells and averaged over time. Cells with more
-held-up agents than they comfortably fit get an extra cost in the heat field, as if they were a
-little farther from the goal. The portals in A* get the same penalty, and routes are re-planned
-about once a second, so the crowd can switch to a different corridor when its own is jammed.
+<p align="center"><img src="docs/queues.gif" width="640" alt="Top: 800 agents all queue for a one-cell gap. Bottom: with queues, the back of the crowd takes the wide opening and everyone is through about twice as fast"></p>
 
-<p align="center"><img src="docs/congestion.gif" width="560" alt="Top: 400 agents all squeeze through a narrow gap. Bottom: with congestion, part of the crowd takes the wider opening and everyone arrives much sooner"></p>
+*800 agents in front of a one-cell gap. Top: shortest path only, 90% are through after 20 seconds.
+Bottom: with queues, the back of the crowd takes the detour and 90% are through after 10 seconds.*
 
-*Top: shortest path only, everyone squeezes through the gap. Bottom: congestion-aware, part of the
-crowd takes the wide opening. In this test, 90% of the crowd is through after about 7 seconds
-instead of almost 12.*
+### Queues at bottlenecks
 
-This is the idea behind *continuum crowds* (Treuille, Cooper and Popović, 2006), applied on top of
-the same sector, portal and flow field structure.
+The navigator estimates how long each agent would wait, and adds that wait to the heat field as if
+it were extra distance. Three steps, repeated every few frames:
+
+1. **Find the bottleneck.** Each cell measures how wide the open space is across the walking
+   direction, from wall to wall. Following its path down the field, each cell remembers the
+   narrowest opening ahead of it. Openings 32 cells or wider never count.
+
+<p align="center"><img src="docs/opening-width.png" width="440" alt="A wall with a one-cell gap and a four-cell opening; the width of the open space across the walking direction is outlined for three cells"></p>
+
+2. **Line the agents up.** The agents heading for the same bottleneck are counted by how many
+   steps they still have to walk to it.
+3. **Turn the line into a wait.** While an agent walks one step, about 5 agents per cell of opening
+   width get through. Every agent beyond that at the same distance has to wait, 1/5 of a step
+   each. That wait goes on the cells at that distance, so the heat field at the back of the line
+   adds up the whole wait ahead.
+
+<p align="center"><img src="docs/queue.png" width="760" alt="Top: agents lined up in front of a one-cell gap, shaded by steps to the gap. Bottom: agents per distance as bars, with the part above the gap's capacity in red, and the total wait ahead rising toward the back of the line"></p>
+
+So an agent next to a long stream sees the whole stream that is ahead of it, not just the few
+crowded cells around it, and it takes the detour when the detour is shorter than the wait.
+
+### Committing to a route
+
+A crowd cost can make agents swing back and forth: a group leaves for the detour, the jam it left
+shrinks, the short route looks free again, and the group turns back. Three things prevent that:
+
+- **The queue counts agents heading for an opening, not only the ones stuck in front of it.** A
+  group that switches takes its share of the wait along, so the route it left doesn't suddenly look
+  empty.
+- **A route stays open while anyone walks it.** When routes are re-planned (about once a second),
+  the sectors that agents' paths run through stay in the field.
+- **Small changes are ignored.** A cell's wait is only updated when the new estimate is more than
+  20% off.
+
+<p align="center"><img src="docs/route-choice.png" width="680" alt="Share of a 1,200 agent crowd heading for the detour over time. With a cost from jammed agents it jumps to the detour and back twice; with queues it moves to the detour within a second and stays there"></p>
+
+*1,200 agents in front of a one-cell gap. An earlier version of this project added a cost for jammed
+agents only: the crowd went to the detour and back twice. With queues it picks the detour within a
+second and keeps it, and 90% are through after about 10 seconds instead of 14.*
+
+Adding a crowd cost to the heat field is the idea behind *continuum crowds* (Treuille, Cooper and
+Popović, 2006); the queues decide how big that cost is.
 
 ## Changing the world
 
@@ -197,7 +230,7 @@ it, and moves the goal every 3 seconds. On one CPU core of a desktop PC:
 
 | | Time per frame |
 | --- | --- |
-| Pathfinding (routes, heat and flow fields, congestion) | about 2 ms on average |
+| Pathfinding (routes, heat and flow fields, queues) | about 2 ms on average |
 | Crowd movement and collisions (20,000 agents) | about 2 ms |
 
 The slowest frames, about 20 to 30 ms, are when the goal has just moved and the field for most of
@@ -264,7 +297,7 @@ docs/       the images in this README
 The first version of this project (January 2023) was a research assignment for the Gameplay
 Programming course at DAE (Digital Arts and Entertainment, Howest), built inside the course's
 framework. Version 2 is a standalone rewrite that fixes its pathfinding bugs and adds proper
-routing over portals, fast marching, line of sight, smooth steering, congestion-aware routing, live wall editing,
+routing over portals, fast marching, line of sight, smooth steering, congestion-aware routing with queues, live wall editing,
 tests and a benchmark. The original code is still in the git history.
 
 Sources:
