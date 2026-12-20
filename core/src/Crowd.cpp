@@ -19,6 +19,7 @@ void Crowd::Add(Vec2 position)
     m_Position.push_back(position);
     m_Velocity.push_back({});
     m_Id.push_back(m_NextId++);
+    m_Arrived.push_back(0);
 }
 
 void Crowd::AddCluster(Vec2 centre, int count, float spread, std::uint32_t seed)
@@ -40,6 +41,7 @@ void Crowd::Clear()
     m_Position.clear();
     m_Velocity.clear();
     m_Id.clear();
+    m_Arrived.clear();
 }
 
 int Crowd::BucketOf(Vec2 p) const
@@ -68,15 +70,20 @@ void Crowd::SortIntoBuckets()
     m_ScratchPosition.resize(n);
     m_ScratchVelocity.resize(n);
     m_ScratchId.resize(n);
+    m_ScratchArrived.resize(n);
+    m_SortedBucket.resize(n);
     for (int i = 0; i < n; ++i) {
         const int slot = m_Cursor[m_Bucket[i]]++;
         m_ScratchPosition[slot] = m_Position[i];
         m_ScratchVelocity[slot] = m_Velocity[i];
         m_ScratchId[slot] = m_Id[i];
+        m_ScratchArrived[slot] = m_Arrived[i];
+        m_SortedBucket[slot] = m_Bucket[i];
     }
     m_Position.swap(m_ScratchPosition);
     m_Velocity.swap(m_ScratchVelocity);
     m_Id.swap(m_ScratchId);
+    m_Arrived.swap(m_ScratchArrived);
 }
 
 void Crowd::Update(float dt, const Navigator& navigator)
@@ -89,8 +96,23 @@ void Crowd::Update(float dt, const Navigator& navigator)
     SortIntoBuckets();
     m_ScratchPosition = m_Position; // start positions, to derive the real velocity later
 
-    // 1 + 2. Steer toward the flow field and move.
+    // A new goal: everyone sets off again.
     const Vec2 goal = navigator.Goal();
+    if (!(goal == m_Goal)) {
+        m_Goal = goal;
+        std::fill(m_Arrived.begin(), m_Arrived.end(), std::uint8_t{0});
+    }
+
+    // An agent that bumps into an arrived one stops too, but only within the
+    // area the arrived agents would fill (walking distance from the goal), so
+    // a queue behind a narrow gap doesn't "arrive" by touching its way back.
+    const int arrivedCount = static_cast<int>(std::count(m_Arrived.begin(), m_Arrived.end(), std::uint8_t{1}));
+    constexpr float kPi = 3.14159265f;
+    constexpr float kAgentsPerCell = 2.f; // a calm, settled crowd
+    const float settleReach = std::sqrt((arrivedCount + 1) / (kAgentsPerCell * kPi)) + 2.f * m_Settings.radius;
+    m_CanSettle.assign(Size(), 0);
+
+    // 1 + 2. Steer toward the flow field and move.
     const float steerBlend = 1.f - std::exp(-m_Settings.steering * dt);
     for (int i = 0; i < Size(); ++i) {
         Vec2& pos = m_Position[i];
@@ -99,18 +121,29 @@ void Crowd::Update(float dt, const Navigator& navigator)
         // is walked at a quarter of the speed.
         const Cell cell = Grid::CellAt(pos);
         const float cost = m_Grid.IsWalkable(cell) ? static_cast<float>(m_Grid.Cost(cell)) : 1.f;
-        Vec2 desired = navigator.SampleFlow(pos) * (m_Settings.maxSpeed / cost);
         const float goalDist = (goal - pos).Length();
-        if (goalDist < m_Settings.arriveRadius)
-            desired *= goalDist / m_Settings.arriveRadius;
+        if (goalDist < m_Settings.radius)
+            m_Arrived[i] = 1;
+        const Cell here = Grid::CellAt(pos);
+        m_CanSettle[i] = navigator.Field().Covers(here) && navigator.Field().Integration(here) <= settleReach;
+        Vec2 desired{};
+        if (!m_Arrived[i]) {
+            desired = navigator.SampleFlow(pos) * (m_Settings.maxSpeed / cost);
+            if (goalDist < m_Settings.arriveRadius)
+                desired *= std::max(0.2f, goalDist / m_Settings.arriveRadius);
+        }
         vel += (desired - vel) * steerBlend;
         pos += vel * dt;
     }
 
-    // 3. Push overlapping agents apart, 4. keep them out of walls.
-    Separate();
-    for (Vec2& p : m_Position)
-        ResolveWalls(p);
+    // 3. Push overlapping agents apart, 4. keep them out of walls. Several
+    // short passes, each followed by the walls, keep a dense crowd from
+    // squeezing together (one pass lets agents overlap by half or more).
+    for (int pass = 0; pass < std::max(1, m_Settings.separationPasses); ++pass) {
+        Separate();
+        for (Vec2& p : m_Position)
+            ResolveWalls(p);
+    }
 
     // The velocity becomes the distance actually travelled, so an agent stuck
     // in a queue really slows down instead of pushing harder and harder.
@@ -132,13 +165,15 @@ void Crowd::Separate()
     const int w = m_Grid.Width();
     const int h = m_Grid.Height();
 
-    for (int cy = 0; cy < h; ++cy) {
-        for (int cx = 0; cx < w; ++cx) {
-            const int bucket = cy * w + cx;
-            const int begin = m_BucketStart[bucket];
-            const int end = m_BucketStart[bucket + 1];
-            if (begin == end)
-                continue;
+    // Only the occupied buckets: the agents are sorted by bucket, so walk them
+    // one bucket at a time.
+    const int n = Size();
+    for (int begin = 0; begin < n;) {
+        const int bucket = m_SortedBucket[begin];
+        const int end = m_BucketStart[bucket + 1];
+        const int cx = bucket % w;
+        const int cy = bucket / w;
+        {
             // Each pair is handled once: within this cell, and with the four
             // neighbouring cells that come "after" it (right, and the row below).
             const int neighbours[4][2] = {{1, 0}, {-1, 1}, {0, 1}, {1, 1}};
@@ -148,6 +183,12 @@ void Crowd::Separate()
                     float distSq = d.LengthSq();
                     if (distSq >= minDistSq)
                         return;
+                    // Bumping into an agent that has arrived means arriving:
+                    // the crowd settles around the goal, it doesn't push into it.
+                    if (m_Arrived[i] && !m_Arrived[j] && m_CanSettle[j])
+                        m_Arrived[j] = 1;
+                    else if (m_Arrived[j] && !m_Arrived[i] && m_CanSettle[i])
+                        m_Arrived[i] = 1;
                     if (distSq < 1e-10f) {
                         d = {((i * 7919 + j) & 1) ? 0.01f : -0.01f, 0.005f}; // stacked: pick any direction
                         distSq = d.LengthSq();
@@ -170,6 +211,7 @@ void Crowd::Separate()
                 }
             }
         }
+        begin = end;
     }
 }
 

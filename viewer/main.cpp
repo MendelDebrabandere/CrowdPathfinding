@@ -9,6 +9,7 @@
 #include "Map.h"
 
 #include "crowdpath/Crowd.h"
+#include "crowdpath/FixedTimestep.h"
 #include "crowdpath/Navigator.h"
 
 #include <raylib.h>
@@ -76,6 +77,7 @@ struct App {
     Navigator* navigator = nullptr;
     Crowd* crowd = nullptr;
     Camera2D camera{};
+    FixedTimestep timestep;
     View view = View::Agents;
     Font font{};
     bool hasLastPaint = false;
@@ -570,9 +572,12 @@ void Frame()
     HandleInput(app);
 
     if (!app.paused) {
-        const float dt = std::min(GetFrameTime(), 1.f / 30.f);
-        app.navigator->Update(app.crowd->Positions());
-        app.crowd->Update(dt, *app.navigator);
+        // Fixed 60 Hz steps, however fast the screen refreshes.
+        const int steps = app.timestep.Advance(GetFrameTime());
+        for (int i = 0; i < steps; ++i) {
+            app.navigator->Update(app.crowd->Positions());
+            app.crowd->Update(app.timestep.Step(), *app.navigator);
+        }
     }
     UpdateTextures(app);
 

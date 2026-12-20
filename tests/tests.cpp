@@ -1,5 +1,6 @@
 // Small self-contained test runner: no external test framework needed.
 #include "crowdpath/Crowd.h"
+#include "crowdpath/FixedTimestep.h"
 #include "crowdpath/FlowField.h"
 #include "crowdpath/Grid.h"
 #include "crowdpath/Navigator.h"
@@ -312,6 +313,52 @@ TEST(crowd_reaches_goal_without_entering_walls)
         if ((p - nav.Goal()).Length() < 4.f)
             ++arrived;
     CHECK(arrived == crowd.Size());
+}
+
+TEST(crowd_settles_at_the_goal)
+{
+    // 600 agents walk to a goal in an open field. Once there they stop,
+    // packed no tighter than a real crowd, instead of pushing into the goal.
+    Grid g(60, 60, 10);
+    Navigator nav(g);
+    nav.SetGoal({45.5f, 30.5f});
+    Crowd crowd(g);
+    crowd.AddCluster({12.f, 30.f}, 600, 6.f);
+    for (int frame = 0; frame < 60 * 30; ++frame) {
+        nav.Update(crowd.Positions());
+        crowd.Update(1.f / 60.f, nav);
+    }
+    float speed = 0.f;
+    for (const Vec2& v : crowd.Velocities())
+        speed += v.Length();
+    speed /= static_cast<float>(crowd.Size());
+    std::vector<int> perCell(static_cast<std::size_t>(g.Width()) * g.Height(), 0);
+    int densest = 0;
+    for (const Vec2& p : crowd.Positions())
+        densest = std::max(densest, ++perCell[g.Index(Grid::CellAt(p))]);
+    const auto arrived = std::count(crowd.Arrived().begin(), crowd.Arrived().end(), std::uint8_t{1});
+    std::printf("    %d of 600 arrived, mean speed %.2f cells/s, densest cell %d agents\n",
+                static_cast<int>(arrived), speed, densest);
+    CHECK(arrived == crowd.Size());
+    CHECK(speed < 0.1f);
+    CHECK(densest <= 4);
+}
+
+TEST(fixed_timestep_ignores_the_frame_rate)
+{
+    // The same 2 seconds at 30 and at 144 frames per second run the same
+    // number of 60 Hz steps.
+    for (float fps : {30.f, 144.f}) {
+        FixedTimestep timestep;
+        int steps = 0;
+        for (int frame = 0; frame < static_cast<int>(2.f * fps); ++frame)
+            steps += timestep.Advance(1.f / fps);
+        CHECK(steps >= 119 && steps <= 120);
+    }
+    // A long hitch runs at most four steps.
+    FixedTimestep timestep;
+    CHECK(timestep.Advance(1.f) == 4);
+    CHECK(timestep.Advance(1.f / 60.f) == 1);
 }
 
 TEST(agents_walk_slower_on_slow_ground)
