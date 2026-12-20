@@ -1,7 +1,11 @@
 // Interactive viewer for the crowd pathfinding library.
 //
-// Paint walls, drop the goal anywhere and watch thousands of agents reroute.
+// Draw walls, move the goal and watch thousands of agents reroute.
 // Usage: viewer [map.png]
+//
+// Controls: left mouse draws walls, right mouse erases, G moves the goal,
+// A adds agents, C clears them, Tab switches the view, wheel zooms,
+// middle mouse pans.
 #include "Map.h"
 
 #include "crowdpath/Crowd.h"
@@ -33,9 +37,9 @@ constexpr Color kPortal{80, 200, 255, 255};
 constexpr Color kActive{80, 200, 255, 22};
 constexpr Color kFlow{255, 255, 255, 120};
 constexpr Color kGoal{120, 255, 140, 255};
-constexpr Color kPanel{10, 12, 18, 220};
-constexpr Color kText{220, 225, 235, 255};
-constexpr Color kTextDim{140, 148, 165, 255};
+constexpr Color kCard{10, 12, 18, 190};
+constexpr Color kText{232, 236, 244, 255};
+constexpr Color kTextDim{150, 158, 175, 255};
 
 Vector2 ToRl(Vec2 v) { return {v.x, v.y}; }
 Vec2 FromRl(Vector2 v) { return {v.x, v.y}; }
@@ -52,16 +56,17 @@ Color HeatColor(float t)
     return {lerp(stops[i].r, stops[i + 1].r), lerp(stops[i].g, stops[i + 1].g), lerp(stops[i].b, stops[i + 1].b), 200};
 }
 
-struct Overlays {
-    bool sectors = false;
-    bool portals = false;
-    bool heat = false;
-    bool flow = false;
-    bool active = false;
-    bool help = true;
-};
-
-enum class Brush { Wall, Rough, Erase };
+// What is drawn on top of the map. Tab cycles through these.
+enum class View { Agents, HeatMap, FlowField, Sectors, Count };
+const char* ViewName(View v)
+{
+    switch (v) {
+    case View::HeatMap: return "Heat map";
+    case View::FlowField: return "Flow field";
+    case View::Sectors: return "Sectors & portals";
+    default: return "Agents";
+    }
+}
 
 struct App {
     std::string mapPath;
@@ -69,10 +74,10 @@ struct App {
     Navigator* navigator = nullptr;
     Crowd* crowd = nullptr;
     Camera2D camera{};
-    Overlays overlays;
-    Brush brush = Brush::Wall;
-    int brushSize = 1;
-    bool paused = false;
+    View view = View::Agents;
+    Font font{};
+    bool hasLastPaint = false;
+    Cell lastPaint{};
 
     Texture2D mapTexture{};
     Texture2D heatTexture{};
@@ -86,11 +91,11 @@ App g_App;
 
 void FitCamera(App& app)
 {
-    const float sx = (GetScreenWidth() - 300.f) / app.grid.Width();
-    const float sy = (GetScreenHeight() - 40.f) / app.grid.Height();
+    const float sx = (GetScreenWidth() - 40.f) / app.grid.Width();
+    const float sy = (GetScreenHeight() - 120.f) / app.grid.Height();
     app.camera.zoom = std::max(1.f, std::min(sx, sy));
     app.camera.target = {app.grid.Width() / 2.f, app.grid.Height() / 2.f};
-    app.camera.offset = {(GetScreenWidth() - 280.f) / 2.f, GetScreenHeight() / 2.f};
+    app.camera.offset = {GetScreenWidth() / 2.f, GetScreenHeight() / 2.f};
     app.camera.rotation = 0.f;
 }
 
@@ -159,7 +164,7 @@ void UpdateTextures(App& app)
     }
 
     const FlowField& field = app.navigator->Field();
-    if (app.overlays.heat && app.heatTextureRevision != field.Revision()) {
+    if (app.view == View::HeatMap && app.heatTextureRevision != field.Revision()) {
         const float maxValue = std::max(1.f, field.MaxIntegration());
         for (int i = 0; i < grid.Width() * grid.Height(); ++i) {
             const Cell c = grid.CellAt(i);
@@ -170,68 +175,57 @@ void UpdateTextures(App& app)
     }
 }
 
+// Paints every cell on the line from the previous mouse position, so fast
+// strokes don't leave gaps.
 void Paint(App& app, Vec2 world, std::uint8_t cost)
 {
-    const Cell centre = Grid::CellAt(world);
-    const int r = app.brushSize - 1;
-    for (int y = centre.y - r; y <= centre.y + r; ++y)
-        for (int x = centre.x - r; x <= centre.x + r; ++x)
-            app.grid.SetCost({x, y}, cost);
+    const Cell to = Grid::CellAt(world);
+    const Cell from = app.hasLastPaint ? app.lastPaint : to;
+    const int steps = std::max(std::abs(to.x - from.x), std::abs(to.y - from.y));
+    for (int i = 0; i <= steps; ++i) {
+        const float t = steps ? float(i) / steps : 0.f;
+        const Cell c{static_cast<int>(std::lround(from.x + (to.x - from.x) * t)),
+                     static_cast<int>(std::lround(from.y + (to.y - from.y) * t))};
+        if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
+            continue; // never wall over the goal
+        app.grid.SetCost(c, cost);
+    }
+    app.lastPaint = to;
+    app.hasLastPaint = true;
 }
-
-void SpawnScattered(App& app, int count);
 
 void HandleInput(App& app)
 {
     const Vec2 mouse = FromRl(GetScreenToWorld2D(GetMousePosition(), app.camera));
-    const bool overPanel = GetMouseX() > GetScreenWidth() - 280;
 
-    // Camera: middle mouse (or space + left mouse) drag pans, wheel zooms at the cursor.
-    const bool panning = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || (IsKeyDown(KEY_SPACE) && IsMouseButtonDown(MOUSE_BUTTON_LEFT));
-    if (panning) {
+    // Camera: middle mouse drag pans, wheel zooms at the cursor.
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
         const Vector2 delta = GetMouseDelta();
         app.camera.target.x -= delta.x / app.camera.zoom;
         app.camera.target.y -= delta.y / app.camera.zoom;
     }
-    if (const float wheel = GetMouseWheelMove(); wheel != 0.f && !overPanel) {
+    if (const float wheel = GetMouseWheelMove(); wheel != 0.f) {
         app.camera.offset = GetMousePosition();
         app.camera.target = ToRl(mouse);
         app.camera.zoom = std::clamp(app.camera.zoom * std::pow(1.15f, wheel), 0.5f, 80.f);
     }
 
-    if (!panning && !overPanel) {
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
-            if (app.grid.IsWalkable(Grid::CellAt(mouse)))
-                app.navigator->SetGoal(Grid::CellCenter(Grid::CellAt(mouse)));
-        } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-            Paint(app, mouse, app.brush == Brush::Wall ? Grid::kWall : app.brush == Brush::Rough ? 4 : Grid::kOpen);
-        } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
-            Paint(app, mouse, Grid::kOpen);
-        }
-    }
+    // Walls: left mouse draws, right mouse erases.
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+        Paint(app, mouse, Grid::kWall);
+    else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+        Paint(app, mouse, Grid::kOpen);
+    else
+        app.hasLastPaint = false;
 
     if (IsKeyPressed(KEY_G) && app.grid.IsWalkable(Grid::CellAt(mouse)))
         app.navigator->SetGoal(Grid::CellCenter(Grid::CellAt(mouse)));
-    if (IsKeyPressed(KEY_A) || IsKeyPressedRepeat(KEY_A)) {
-        const bool many = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-        app.crowd->AddCluster(mouse, many ? 1000 : 100, many ? 8.f : 3.f, static_cast<std::uint32_t>(GetTime() * 1000.0));
-    }
+    if (IsKeyPressed(KEY_A) || IsKeyPressedRepeat(KEY_A))
+        app.crowd->AddCluster(mouse, 250, 4.f, static_cast<std::uint32_t>(GetTime() * 1000.0));
     if (IsKeyPressed(KEY_C))
         app.crowd->Clear();
-    if (IsKeyPressed(KEY_S))
-        SpawnScattered(app, 1000);
-    if (IsKeyPressed(KEY_ONE)) app.overlays.sectors = !app.overlays.sectors;
-    if (IsKeyPressed(KEY_TWO)) app.overlays.portals = !app.overlays.portals;
-    if (IsKeyPressed(KEY_THREE)) app.overlays.active = !app.overlays.active;
-    if (IsKeyPressed(KEY_FOUR)) app.overlays.heat = !app.overlays.heat;
-    if (IsKeyPressed(KEY_FIVE)) app.overlays.flow = !app.overlays.flow;
-    if (IsKeyPressed(KEY_H)) app.overlays.help = !app.overlays.help;
-    if (IsKeyPressed(KEY_P)) app.paused = !app.paused;
-    if (IsKeyPressed(KEY_B)) app.brush = static_cast<Brush>((static_cast<int>(app.brush) + 1) % 3);
-    if (IsKeyPressed(KEY_LEFT_BRACKET)) app.brushSize = std::max(1, app.brushSize - 1);
-    if (IsKeyPressed(KEY_RIGHT_BRACKET)) app.brushSize = std::min(8, app.brushSize + 1);
-    if (IsKeyPressed(KEY_R)) LoadDefaultMap(app);
-    if (IsKeyPressed(KEY_F)) FitCamera(app);
+    if (IsKeyPressed(KEY_TAB))
+        app.view = static_cast<View>((static_cast<int>(app.view) + 1) % static_cast<int>(View::Count));
 }
 
 void DrawWorld(const App& app)
@@ -244,12 +238,12 @@ void DrawWorld(const App& app)
     const Rectangle dst{0, 0, w, h};
 
     DrawTexturePro(app.mapTexture, src, dst, {0, 0}, 0.f, WHITE);
-    if (app.overlays.heat)
+    if (app.view == View::HeatMap)
         DrawTexturePro(app.heatTexture, src, dst, {0, 0}, 0.f, WHITE);
 
     const float pixel = 1.f / app.camera.zoom; // one screen pixel in world units
 
-    if (app.overlays.active) {
+    if (app.view == View::Sectors) {
         for (int s = 0; s < grid.SectorCount(); ++s) {
             if (!nav.ActiveSectors()[s])
                 continue;
@@ -260,14 +254,14 @@ void DrawWorld(const App& app)
         }
     }
 
-    if (app.overlays.sectors) {
+    if (app.view == View::Sectors) {
         for (int x = 0; x <= grid.Width(); x += grid.SectorSize())
             DrawLineEx({float(x), 0}, {float(x), h}, pixel, kSectorLine);
         for (int y = 0; y <= grid.Height(); y += grid.SectorSize())
             DrawLineEx({0, float(y)}, {w, float(y)}, pixel, kSectorLine);
     }
 
-    if (app.overlays.portals) {
+    if (app.view == View::Sectors) {
         for (const Portal& p : nav.Graph().Portals()) {
             // The opening lies on the border between cellA and cellB.
             const bool vertical = p.cellB.x != p.cellA.x;
@@ -287,7 +281,7 @@ void DrawWorld(const App& app)
         }
     }
 
-    if (app.overlays.flow && app.camera.zoom >= 4.f) {
+    if (app.view == View::FlowField) {
         // Only draw the arrows that are on screen.
         const Vector2 tl = GetScreenToWorld2D({0, 0}, app.camera);
         const Vector2 br = GetScreenToWorld2D({float(GetScreenWidth()), float(GetScreenHeight())}, app.camera);
@@ -329,82 +323,32 @@ void DrawWorld(const App& app)
     // Brush preview.
     const Vector2 m = GetScreenToWorld2D(GetMousePosition(), app.camera);
     const Cell mc = Grid::CellAt(FromRl(m));
-    const int r = app.brushSize - 1;
-    DrawRectangleLinesEx({float(mc.x - r), float(mc.y - r), float(2 * r + 1), float(2 * r + 1)}, 1.5f * pixel, Fade(WHITE, 0.6f));
+    DrawRectangleLinesEx({float(mc.x), float(mc.y), 1.f, 1.f}, 1.5f * pixel, Fade(WHITE, 0.6f));
 }
 
-void DrawPanel(const App& app)
+void DrawHud(const App& app)
 {
-    const int x = GetScreenWidth() - 280;
-    DrawRectangle(x, 0, 280, GetScreenHeight(), kPanel);
-    int y = 16;
-    auto line = [&](const char* text, Color color = kText, int size = 18) {
-        DrawText(text, x + 16, y, size, color);
-        y += size + 6;
-    };
-    char buf[128];
+    const Font& font = app.font;
+    char buf[96];
 
-    line("Crowd Pathfinding", kText, 24);
-    line("sectors + portals + flow fields", kTextDim, 14);
-    y += 8;
+    // Top left: title and live numbers.
+    std::snprintf(buf, sizeof buf, "%d agents  \xC2\xB7  %d fps", app.crowd->Size(), GetFPS());
+    const Vector2 titleSize = MeasureTextEx(font, "Crowd Pathfinding", 26, 0);
+    const Vector2 statsSize = MeasureTextEx(font, buf, 18, 0);
+    const float cardW = std::max(titleSize.x, statsSize.x) + 32.f;
+    DrawRectangleRounded({16, 16, cardW, 78}, 0.25f, 8, kCard);
+    DrawTextEx(font, "Crowd Pathfinding", {32, 26}, 26, 0, kText);
+    DrawTextEx(font, buf, {32, 60}, 18, 0, kTextDim);
 
-    const NavigatorStats& s = app.navigator->Stats();
-    std::snprintf(buf, sizeof buf, "%d FPS", GetFPS());
-    line(buf);
-    std::snprintf(buf, sizeof buf, "Agents: %d", app.crowd->Size());
-    line(buf);
-    std::snprintf(buf, sizeof buf, "Map: %dx%d, %d sectors", app.grid.Width(), app.grid.Height(), app.grid.SectorCount());
-    line(buf, kTextDim, 16);
-    std::snprintf(buf, sizeof buf, "Active sectors: %d", s.activeSectors);
-    line(buf, kTextDim, 16);
-    std::snprintf(buf, sizeof buf, "Portals: %zu", app.navigator->Graph().Portals().size());
-    line(buf, kTextDim, 16);
-    std::snprintf(buf, sizeof buf, "Route lookups: %d (%.2f ms)", s.pathQueriesLastUpdate, s.pathMs);
-    line(buf, kTextDim, 16);
-    std::snprintf(buf, sizeof buf, "Field build: %.2f ms", s.fieldMs);
-    line(buf, kTextDim, 16);
-    if (app.paused)
-        line("PAUSED", kGoal);
-    y += 10;
-
-    auto toggle = [&](const char* key, const char* name, bool on) {
-        std::snprintf(buf, sizeof buf, "[%s] %s", key, name);
-        line(buf, on ? kPortal : kTextDim, 16);
-    };
-    line("Overlays", kText, 18);
-    toggle("1", "Sector grid", app.overlays.sectors);
-    toggle("2", "Portals", app.overlays.portals);
-    toggle("3", "Active sectors", app.overlays.active);
-    toggle("4", "Heat map", app.overlays.heat);
-    toggle("5", "Flow field (zoom in)", app.overlays.flow);
-    y += 10;
-
-    const char* brushNames[] = {"Wall", "Rough terrain", "Erase"};
-    std::snprintf(buf, sizeof buf, "Brush: %s, size %d", brushNames[static_cast<int>(app.brush)], app.brushSize);
-    line(buf, kText, 16);
-    y += 10;
-
-    if (app.overlays.help) {
-        line("Controls  [H] hide", kText, 18);
-        const char* help[] = {
-            "LMB         paint with brush",
-            "RMB         erase",
-            "G / Ctrl+LMB  move goal",
-            "A           spawn 100 agents",
-            "Shift+A     spawn 1000 agents",
-            "S           scatter 1000 agents",
-            "C           clear agents",
-            "B           change brush",
-            "[ ]         brush size",
-            "MMB / Space+LMB  pan",
-            "Wheel       zoom",
-            "F           fit view",
-            "P           pause",
-            "R           reload map",
-        };
-        for (const char* h : help)
-            line(h, kTextDim, 14);
-    }
+    // Bottom: the few controls there are, and the current view.
+    std::snprintf(buf, sizeof buf,
+                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  G goal  \xC2\xB7  A agents  \xC2\xB7  C clear  \xC2\xB7  Tab: %s",
+                  ViewName(app.view));
+    const Vector2 size = MeasureTextEx(font, buf, 18, 0);
+    const float x = (GetScreenWidth() - size.x) / 2.f;
+    const float y = GetScreenHeight() - size.y - 28.f;
+    DrawRectangleRounded({x - 18, y - 10, size.x + 36, size.y + 20}, 0.5f, 8, kCard);
+    DrawTextEx(font, buf, {x, y}, 18, 0, kText);
 }
 
 // Drops agents on random open cells all over the map.
@@ -427,13 +371,9 @@ void Frame()
     App& app = g_App;
     HandleInput(app);
 
-    if (!app.paused) {
-        const float dt = std::min(GetFrameTime(), 1.f / 30.f);
-        app.navigator->Update(app.crowd->Positions());
-        app.crowd->Update(dt, *app.navigator);
-    } else {
-        app.navigator->Update(app.crowd->Positions());
-    }
+    const float dt = std::min(GetFrameTime(), 1.f / 30.f);
+    app.navigator->Update(app.crowd->Positions());
+    app.crowd->Update(dt, *app.navigator);
     UpdateTextures(app);
 
     BeginDrawing();
@@ -441,7 +381,7 @@ void Frame()
     BeginMode2D(app.camera);
     DrawWorld(app);
     EndMode2D();
-    DrawPanel(app);
+    DrawHud(app);
     EndDrawing();
 }
 
@@ -452,6 +392,17 @@ int main(int argc, char** argv)
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(1400, 860, "Crowd Pathfinding");
     SetTargetFPS(144);
+
+    // ASCII plus the middle dot used as a separator in the HUD.
+    std::vector<int> codepoints;
+    for (int c = 32; c < 127; ++c)
+        codepoints.push_back(c);
+    codepoints.push_back(0xB7);
+    g_App.font = LoadFontEx(FindAsset("assets/fonts/Inter-Medium.ttf").c_str(), 52, codepoints.data(),
+                            static_cast<int>(codepoints.size()));
+    if (g_App.font.texture.id == 0)
+        g_App.font = GetFontDefault();
+    SetTextureFilter(g_App.font.texture, TEXTURE_FILTER_BILINEAR);
 
     g_App.mapPath = argc > 1 ? argv[1] : FindAsset("assets/map.png");
     LoadDefaultMap(g_App);
@@ -468,6 +419,7 @@ int main(int argc, char** argv)
     delete g_App.navigator;
     UnloadTexture(g_App.mapTexture);
     UnloadTexture(g_App.heatTexture);
+    UnloadFont(g_App.font);
     CloseWindow();
     return 0;
 }

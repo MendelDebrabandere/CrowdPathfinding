@@ -1,7 +1,7 @@
 # Crowd Pathfinding
 
 Flow-field pathfinding for large crowds, in modern C++ with no engine dependencies.
-Paint walls, drop a goal anywhere, and thousands of agents reroute live.
+Draw walls, move the goal, and thousands of agents reroute live.
 
 ![Crowd pathfinding viewer](docs/screenshot.png)
 
@@ -36,16 +36,13 @@ On Linux, install raylib's dependencies first:
 
 | Input | Action |
 | --- | --- |
-| Left mouse | Paint with the brush (wall, rough terrain or erase, `B` to switch) |
-| Right mouse | Erase |
-| `G` or Ctrl + left mouse | Move the goal |
-| `A` / Shift + `A` | Spawn 100 / 1000 agents at the cursor |
-| `S` | Scatter 1000 agents over the map |
+| Left mouse | Draw walls |
+| Right mouse | Erase walls |
+| `G` | Move the goal to the cursor |
+| `A` | Add agents at the cursor (hold for more) |
 | `C` | Clear all agents |
-| `1`–`5` | Overlays: sector grid, portals, active sectors, heat map, flow field |
-| Middle mouse or Space + left mouse | Pan |
-| Mouse wheel | Zoom |
-| `F` / `P` / `R` | Fit view / pause / reload map |
+| `Tab` | Switch view: agents, heat map, flow field, sectors and portals |
+| Mouse wheel / middle mouse | Zoom / pan |
 
 Maps are PNG images, one pixel per cell: black is a wall, blue is outside the level,
 red is rough terrain (four times as expensive to cross) and anything else is open ground.
