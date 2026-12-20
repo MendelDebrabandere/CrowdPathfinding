@@ -4,9 +4,9 @@
 // Usage: viewer [map.png]   (starter maps live in assets/maps)
 //
 // Controls: left drag draws walls, right drag erases (hold Shift to drag a
-// box), Ctrl + wheel changes the brush size, wheel zooms, middle drag or
-// Space + drag pans, double-click moves the goal, holding A sprays agents,
-// C clears them, P pauses, Tab switches the view, M or 1-6 switch map.
+// box), Ctrl + wheel changes the brush size, wheel zooms, middle click moves
+// the goal, middle drag or Space + drag pans, holding A sprays agents,
+// C clears them, P pauses, Tab switches the view mode, M or 1-6 switch map.
 #include "Map.h"
 
 #include "crowdpath/Crowd.h"
@@ -88,13 +88,9 @@ struct App {
     Cell boxStart{};
     bool paused = false;
 
-    // The cells changed by the current paint stroke and their old costs, so
-    // the stroke of the first click of a double-click can be undone.
-    std::vector<std::pair<int, std::uint8_t>> stroke;
-    bool strokeMoved = false;  // the stroke covered more than the cell it started in
-    Cell strokeStart{};
-    double lastPressTime = -1.0;
-    bool ignoreUntilRelease = false;
+    // Middle button: a click moves the goal, a drag pans.
+    Vector2 middlePressAt{};
+    bool middleDragged = false;
 
     Texture2D mapTexture{};
     Texture2D heatTexture{};
@@ -215,9 +211,7 @@ void SetCell(App& app, Cell c, std::uint8_t cost)
         return;
     if (cost == Grid::kWall && Grid::CellAt(app.navigator->Goal()) == c)
         return;
-    const std::uint8_t old = app.grid.Cost(c);
-    if (app.grid.SetCost(c, cost))
-        app.stroke.push_back({app.grid.Index(c), old});
+    app.grid.SetCost(c, cost);
 }
 
 // The square of cells the brush covers when centred on `c`.
@@ -263,8 +257,22 @@ void HandleInput(App& app)
     const bool space = IsKeyDown(KEY_SPACE);
 
     // Camera: middle drag (or Space + left drag) pans, the wheel zooms at the
-    // cursor. Ctrl + wheel changes the brush size instead.
-    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) || (space && IsMouseButtonDown(MOUSE_BUTTON_LEFT))) {
+    // cursor. Ctrl + wheel changes the brush size instead. A middle click
+    // that doesn't move moves the goal.
+    if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
+        app.middlePressAt = GetMousePosition();
+        app.middleDragged = false;
+    }
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
+        const Vector2 p = GetMousePosition();
+        const float dx = p.x - app.middlePressAt.x;
+        const float dy = p.y - app.middlePressAt.y;
+        if (dx * dx + dy * dy > 5.f * 5.f)
+            app.middleDragged = true;
+    }
+    if (IsMouseButtonReleased(MOUSE_BUTTON_MIDDLE) && !app.middleDragged && app.grid.IsWalkable(mouseCell))
+        app.navigator->SetGoal(Grid::CellCenter(mouseCell));
+    if ((IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && app.middleDragged) || (space && IsMouseButtonDown(MOUSE_BUTTON_LEFT))) {
         const Vector2 delta = GetMouseDelta();
         app.camera.target.x -= delta.x / app.camera.zoom;
         app.camera.target.y -= delta.y / app.camera.zoom;
@@ -279,28 +287,6 @@ void HandleInput(App& app)
         }
     }
 
-    // Double-click: move the goal there. The first click of the pair already
-    // painted a wall, so that stroke is undone first.
-    if (!space && !shift && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        const double now = GetTime();
-        const bool doubleClick = now - app.lastPressTime < 0.35 && mouseCell == app.strokeStart && !app.strokeMoved;
-        if (doubleClick) {
-            for (auto it = app.stroke.rbegin(); it != app.stroke.rend(); ++it)
-                app.grid.SetCost(app.grid.CellAt(it->first), it->second);
-            if (app.grid.IsWalkable(mouseCell))
-                app.navigator->SetGoal(Grid::CellCenter(mouseCell));
-            app.ignoreUntilRelease = true;
-            app.lastPressTime = -1.0;
-        } else {
-            app.lastPressTime = now;
-        }
-        app.stroke.clear();
-        app.strokeMoved = false;
-        app.strokeStart = mouseCell;
-    }
-    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && mouseCell != app.strokeStart)
-        app.strokeMoved = true;
-
     // Walls: left drag draws, right drag erases. With Shift held, dragging
     // places (or clears) a whole box at once when the button is released.
     if (shift && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
@@ -308,8 +294,6 @@ void HandleInput(App& app)
         app.boxErase = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
         app.boxStart = mouseCell;
     }
-    if (app.ignoreUntilRelease && !IsMouseButtonDown(MOUSE_BUTTON_LEFT))
-        app.ignoreUntilRelease = false;
     if (app.boxDragging) {
         const bool released = app.boxErase ? IsMouseButtonReleased(MOUSE_BUTTON_RIGHT) : IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
         if (released) {
@@ -320,7 +304,7 @@ void HandleInput(App& app)
                     SetCell(app, {x, y}, app.boxErase ? Grid::kOpen : Grid::kWall);
             app.boxDragging = false;
         }
-    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space && !app.ignoreUntilRelease) {
+    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space) {
         Paint(app, mouse, Grid::kWall);
     } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Paint(app, mouse, Grid::kOpen);
@@ -461,6 +445,129 @@ void DrawWorld(const App& app)
     DrawRectangleLinesEx(area, 1.5f * pixel, Fade(WHITE, 0.6f));
 }
 
+// The control hints at the bottom: small pictures of the mouse (with the
+// button that does it lit up) and of keyboard keys, followed by what they do.
+enum class Glyph { Key, MouseLeft, MouseRight, MouseMiddle, MouseWheel, Plus };
+struct HintPart {
+    Glyph glyph;
+    const char* key = ""; // label of a Key glyph
+};
+struct Hint {
+    std::vector<HintPart> parts;
+    std::string label;
+};
+
+constexpr Color kKeyFace{52, 58, 76, 255};
+constexpr Color kKeyEdge{30, 34, 46, 255};
+constexpr Color kMouseBody{52, 58, 76, 255};
+constexpr Color kHighlight{80, 200, 255, 255};
+constexpr float kHintSize = 17.f;   // label text size
+constexpr float kKeyText = 14.f;    // text size on key caps
+constexpr float kGlyphH = 24.f;     // height of key caps and the mouse
+
+float GlyphWidth(const Font& font, const HintPart& part)
+{
+    switch (part.glyph) {
+    case Glyph::Key: return std::max(kGlyphH, MeasureTextEx(font, part.key, kKeyText, 0).x + 14.f);
+    case Glyph::Plus: return MeasureTextEx(font, "+", kHintSize, 0).x;
+    default: return 18.f;
+    }
+}
+
+void DrawGlyph(const Font& font, const HintPart& part, float x, float y)
+{
+    if (part.glyph == Glyph::Plus) {
+        DrawTextEx(font, "+", {x, y + (kGlyphH - kHintSize) / 2.f}, kHintSize, 0, kTextDim);
+        return;
+    }
+    if (part.glyph == Glyph::Key) {
+        const float w = GlyphWidth(font, part);
+        DrawRectangleRounded({x, y + 2.f, w, kGlyphH - 2.f}, 0.3f, 6, kKeyEdge);
+        DrawRectangleRounded({x, y, w, kGlyphH - 3.f}, 0.3f, 6, kKeyFace);
+        const Vector2 t = MeasureTextEx(font, part.key, kKeyText, 0);
+        DrawTextEx(font, part.key, {x + (w - t.x) / 2.f, y + (kGlyphH - 3.f - t.y) / 2.f}, kKeyText, 0, kText);
+        return;
+    }
+    // A mouse seen from above: two buttons on top and a wheel between them.
+    const float w = 18.f;
+    const float h = kGlyphH + 2.f;
+    x = std::round(x); // keep the small details on whole pixels
+    y = std::round(y) - 1.f;
+    const float split = y + h * 0.42f;
+    const float mid = x + w / 2.f;
+    DrawRectangleRounded({x, y, w, h}, 0.6f, 8, kMouseBody);
+    if (part.glyph == Glyph::MouseLeft)
+        DrawRectangleRounded({x + 2.f, y + 2.f, w / 2.f - 5.f, split - y - 3.f}, 0.6f, 6, kHighlight);
+    if (part.glyph == Glyph::MouseRight)
+        DrawRectangleRounded({mid + 3.f, y + 2.f, w / 2.f - 5.f, split - y - 3.f}, 0.6f, 6, kHighlight);
+    DrawLineEx({x + 1.f, split}, {x + w - 1.f, split}, 1.2f, kKeyEdge);
+    const bool wheelLit = part.glyph == Glyph::MouseMiddle || part.glyph == Glyph::MouseWheel;
+    DrawRectangleRounded({mid - 2.f, y + 3.f, 4.f, 7.f}, 1.f, 4, wheelLit ? kHighlight : kTextDim);
+    if (part.glyph == Glyph::MouseWheel) {
+        // Little arrows: scrolling, not clicking.
+        DrawTriangle({mid, y - 3.f}, {mid - 3.f, y + 0.5f}, {mid + 3.f, y + 0.5f}, kHighlight);
+        DrawTriangle({mid, split + 6.f}, {mid + 3.f, split + 2.5f}, {mid - 3.f, split + 2.5f}, kHighlight);
+    }
+}
+
+void DrawControls(const App& app)
+{
+    const Font& font = app.font;
+    const std::vector<Hint> hints = {
+        {{{Glyph::MouseLeft}}, "Draw"},
+        {{{Glyph::MouseRight}}, "Erase"},
+        {{{Glyph::Key, "Shift"}, {Glyph::Plus}, {Glyph::MouseLeft}}, "Box"},
+        {{{Glyph::Key, "Ctrl"}, {Glyph::Plus}, {Glyph::MouseWheel}}, "Brush"},
+        {{{Glyph::MouseMiddle}}, "Click goal, drag pan"},
+        {{{Glyph::Key, "A"}}, "Hold for agents"},
+        {{{Glyph::Key, "C"}}, "Clear"},
+        {{{Glyph::Key, "P"}}, app.paused ? "Resume" : "Pause"},
+        {{{Glyph::Key, "M"}}, "Map"},
+        {{{Glyph::Key, "Tab"}}, std::string("View mode: ") + ViewName(app.view)},
+    };
+    constexpr float kGap = 5.f;       // between a hint's glyphs and its label
+    constexpr float kSpacing = 22.f;  // between hints
+    auto hintWidth = [&](const Hint& hint) {
+        float w = 0.f;
+        for (const HintPart& part : hint.parts)
+            w += GlyphWidth(font, part) + kGap;
+        return w + MeasureTextEx(font, hint.label.c_str(), kHintSize, 0).x;
+    };
+
+    // One row if it fits, otherwise two.
+    float total = 0.f;
+    for (const Hint& hint : hints)
+        total += hintWidth(hint) + kSpacing;
+    total -= kSpacing;
+    const float maxRow = static_cast<float>(GetScreenWidth()) - 80.f;
+    const std::size_t rows = total > maxRow ? 2 : 1;
+    const std::size_t perRow = (hints.size() + rows - 1) / rows;
+    constexpr float kRowH = kGlyphH + 10.f;
+    const float cardH = rows * kRowH + 14.f;
+    const float cardY = GetScreenHeight() - cardH - 18.f;
+    float widest = 0.f;
+    std::vector<float> rowWidth(rows, 0.f);
+    for (std::size_t i = 0; i < hints.size(); ++i)
+        rowWidth[i / perRow] += hintWidth(hints[i]) + (i % perRow ? kSpacing : 0.f);
+    for (float w : rowWidth)
+        widest = std::max(widest, w);
+    DrawRectangleRounded({(GetScreenWidth() - widest) / 2.f - 18.f, cardY, widest + 36.f, cardH}, 0.3f, 8, kCard);
+
+    for (std::size_t r = 0; r < rows; ++r) {
+        float x = (GetScreenWidth() - rowWidth[r]) / 2.f;
+        const float y = cardY + 12.f + r * kRowH;
+        for (std::size_t i = r * perRow; i < std::min(hints.size(), (r + 1) * perRow); ++i) {
+            for (const HintPart& part : hints[i].parts) {
+                DrawGlyph(font, part, x, y);
+                x += GlyphWidth(font, part) + kGap;
+            }
+            const float textY = y + (kGlyphH - kHintSize) / 2.f - 1.f;
+            DrawTextEx(font, hints[i].label.c_str(), {x, textY}, kHintSize, 0, kText);
+            x += MeasureTextEx(font, hints[i].label.c_str(), kHintSize, 0).x + kSpacing;
+        }
+    }
+}
+
 void DrawHud(const App& app)
 {
     const Font& font = app.font;
@@ -480,15 +587,7 @@ void DrawHud(const App& app)
     DrawTextEx(font, buf, {32, 60}, 18, 0, kTextDim);
     DrawTextEx(font, mapLine, {32, 84}, 18, 0, kTextDim);
 
-    // Bottom: the few controls there are, and the current view.
-    std::snprintf(buf, sizeof buf,
-                  "Left draw  \xC2\xB7  Right erase  \xC2\xB7  Shift box  \xC2\xB7  Ctrl+wheel brush  \xC2\xB7  Double-click goal  \xC2\xB7  Hold A agents  \xC2\xB7  C clear  \xC2\xB7  P pause  \xC2\xB7  M map  \xC2\xB7  Tab: %s",
-                  ViewName(app.view));
-    const Vector2 size = MeasureTextEx(font, buf, 18, 0);
-    const float x = (GetScreenWidth() - size.x) / 2.f;
-    const float y = GetScreenHeight() - size.y - 28.f;
-    DrawRectangleRounded({x - 18, y - 10, size.x + 36, size.y + 20}, 0.5f, 8, kCard);
-    DrawTextEx(font, buf, {x, y}, 18, 0, kText);
+    DrawControls(app);
 }
 
 // Drops agents on random open cells all over the map.

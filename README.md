@@ -236,11 +236,11 @@ On Linux, install raylib's dependencies first:
 | `Ctrl` + wheel | Brush size |
 | Wheel | Zoom |
 | Middle drag, or `Space` + drag | Pan |
-| Double-click | Move the goal there |
+| Middle click | Move the goal there |
 | Hold `A` | Spray agents at the cursor |
 | `C` | Clear all agents |
 | `P` | Pause |
-| `Tab` | Switch view: agents, heat map, flow field, sectors and portals |
+| `Tab` | Switch view mode: agents, heat map, flow field, sectors and portals |
 | `M` or `1`–`6` | Switch starter map (`Shift`+`M` goes back) |
 
 There are six starter maps in `assets/maps`: Caverns, Open field, Bottleneck, City, Maze and an
