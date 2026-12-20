@@ -174,12 +174,12 @@ void Crowd::ResolveWalls(Vec2& p) const
     if (!m_Grid.IsWalkable(c)) {
         // Inside a wall (one was drawn on top of the agent): move to the
         // nearest open cell, searching outward ring by ring.
-        for (int r = 1; r <= 64; ++r) {
+        for (int ring = 1; ring <= 64; ++ring) {
             float best = 1e9f;
             Vec2 target = p;
-            for (int y = c.y - r; y <= c.y + r; ++y) {
-                for (int x = c.x - r; x <= c.x + r; ++x) {
-                    if (std::max(std::abs(x - c.x), std::abs(y - c.y)) != r || !m_Grid.IsWalkable({x, y}))
+            for (int y = c.y - ring; y <= c.y + ring; ++y) {
+                for (int x = c.x - ring; x <= c.x + ring; ++x) {
+                    if (std::max(std::abs(x - c.x), std::abs(y - c.y)) != ring || !m_Grid.IsWalkable({x, y}))
                         continue;
                     const Vec2 centre = Grid::CellCenter({x, y});
                     const float d = (centre - p).LengthSq();
