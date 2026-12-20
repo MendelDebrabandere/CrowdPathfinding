@@ -4,7 +4,7 @@ Flow-field pathfinding for large crowds, in modern C++ with no engine dependenci
 agents share one goal, spread over the available routes to avoid jams, and re-route live when the
 goal moves or walls are drawn.
 
-<p align="center"><img src="docs/hero.gif" width="480" alt="3,000 agents crossing a river valley to the goal, spreading over several passes and re-routing each time the goal moves"></p>
+<p align="center"><img src="docs/hero.gif" width="480" alt="6,000 agents on the Badlands map; each time the goal moves, the crowd splits over several longer but emptier routes instead of jamming the shortest one"></p>
 
 Based on Elijah Emerson's
 [Crowd Pathfinding and Steering Using Flow Field Tiles](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf)
@@ -21,7 +21,7 @@ its feet. The trick is to only compute the part of the field that agents actuall
 
 ## How it works
 
-<p align="center"><img src="docs/overview.png" width="900" alt="Four steps on the river valley map: the sector grid with its portal graph, one agent's route over portals, the distance to the goal computed in the sectors on that route, and the arrows that point downhill"></p>
+<p align="center"><img src="docs/overview.png" width="900" alt="Four steps on the Badlands map: the sector grid with its portal graph, one agent's route over portals, the distance to the goal computed in the sectors on that route, and the arrows that point downhill"></p>
 
 1. [Sectors and portals](#1-sectors-and-portals): cut the map into sectors and connect them.
 2. [Route over portals](#2-route-over-portals): find which sectors lead to the goal.
@@ -43,10 +43,10 @@ edge.
 
 ## 2. Route over portals
 
-A* runs on the portal graph instead of the cells. The 100×100 demo map has 10,000 cells but only
-about 200 portals, so this is cheap.
+A* runs on the portal graph instead of the cells. The 100×100 Badlands map has 10,000 cells but only
+about 170 portals, so this is cheap.
 
-<p align="center"><img src="docs/portal-graph.png" width="520" alt="The portal graph on the river valley map, with one agent's route from the west to the goal highlighted along with the sectors it passes"></p>
+<p align="center"><img src="docs/portal-graph.png" width="520" alt="The portal graph on the Badlands map, with one agent's route from the west to the goal highlighted along with the sectors it passes"></p>
 
 For a whole crowd it gets cheaper still: one Dijkstra search **backwards from the goal** gives every
 portal its next step. Any agent's route is then a lookup, shared by all agents in its sector, and
@@ -65,7 +65,7 @@ out right in every direction, not only the 8 grid directions, which keeps agents
 
 <p align="center">
   <img src="docs/corridor.png" width="380" alt="The heat field for one agent: only the sectors on its route are computed">
-  <img src="docs/heatmap.png" width="380" alt="The heat field for a crowd spread over the whole river valley">
+  <img src="docs/heatmap.png" width="380" alt="The heat field for a crowd spread over the whole Badlands map">
 </p>
 
 *Left: one agent, only its corridor is computed. Right: a crowd all over the map.*
@@ -81,7 +81,7 @@ drop up or down, so it can point in any direction.
 
 *Left: Dijkstra with 8-direction arrows. Right: fast marching, straight to the corner.*
 
-<p align="center"><img src="docs/flowfield.png" width="600" alt="The flow field around the goal on the river valley map"></p>
+<p align="center"><img src="docs/flowfield.png" width="600" alt="The flow field around the goal on the Badlands map"></p>
 
 Two finishing touches:
 
@@ -128,7 +128,7 @@ changes in the wait are ignored.
 ## Changing the world
 
 Drawing a wall bumps the grid's revision. The navigator rebuilds portals and edges and agents get
-new routes the next frame, in well under a millisecond on the demo map.
+new routes the next frame, in well under a millisecond on the Badlands map.
 
 ## Performance
 
