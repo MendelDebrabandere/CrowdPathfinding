@@ -314,6 +314,33 @@ TEST(crowd_reaches_goal_without_entering_walls)
     CHECK(arrived == crowd.Size());
 }
 
+TEST(agents_walk_slower_on_slow_ground)
+{
+    // One agent walks 30 cells east, once over open ground and once over
+    // slow ground (cost 4), which should take about four times as long.
+    auto secondsToCross = [](char ground) {
+        std::string rows;
+        for (int y = 0; y < 3; ++y)
+            rows += std::string(40, ground) + "\n";
+        Grid g = Grid::FromAscii(rows, 10);
+        Navigator nav(g);
+        nav.SetGoal({39.5f, 1.5f});
+        Crowd crowd(g);
+        crowd.Add({2.5f, 1.5f});
+        for (int frame = 1; frame < 60 * 60; ++frame) {
+            nav.Update(crowd.Positions());
+            crowd.Update(1.f / 60.f, nav);
+            if (crowd.Positions()[0].x > 32.5f)
+                return frame / 60.f;
+        }
+        return 60.f;
+    };
+    const float open = secondsToCross('.');
+    const float slow = secondsToCross('4');
+    std::printf("    open %.1f s, slow %.1f s\n", open, slow);
+    CHECK(slow > open * 3.5f && slow < open * 4.5f);
+}
+
 TEST(lookup_budget_spreads_work_but_covers_everyone)
 {
     Grid g(200, 200, 10);

@@ -95,7 +95,11 @@ void Crowd::Update(float dt, const Navigator& navigator)
     for (int i = 0; i < Size(); ++i) {
         Vec2& pos = m_Position[i];
         Vec2& vel = m_Velocity[i];
-        Vec2 desired = navigator.SampleFlow(pos) * m_Settings.maxSpeed;
+        // A cell's cost is how long it takes to cross, so slow ground (cost 4)
+        // is walked at a quarter of the speed.
+        const Cell cell = Grid::CellAt(pos);
+        const float cost = m_Grid.IsWalkable(cell) ? static_cast<float>(m_Grid.Cost(cell)) : 1.f;
+        Vec2 desired = navigator.SampleFlow(pos) * (m_Settings.maxSpeed / cost);
         const float goalDist = (goal - pos).Length();
         if (goalDist < m_Settings.arriveRadius)
             desired *= goalDist / m_Settings.arriveRadius;
