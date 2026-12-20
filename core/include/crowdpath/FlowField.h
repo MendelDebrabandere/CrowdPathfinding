@@ -9,14 +9,12 @@ namespace crowdpath {
 
 // The low-level field that agents actually follow.
 //
-// Build() runs Dijkstra outwards from the goal, but only through the sectors
-// that are "active" (the sectors on the high-level paths of the agents), so
-// the cost stays proportional to the area agents use, not to the whole map.
+// Build() grows a fast-marching wave outward from the goal, but only through
+// the sectors that are "active" (the sectors on the routes of the agents).
 // The result is
 //  - an integration field: walking cost from every cell to the goal, and
-//  - a flow field: the direction to walk in from every cell.
-// Cells with an unobstructed straight line to the goal point straight at it,
-// which removes the 45-degree zig-zag typical of grid paths.
+//  - a flow field: the direction to walk in from every cell, down the slope
+//    of the integration field (any angle, not only the 8 grid directions).
 class FlowField {
 public:
     explicit FlowField(const Grid& grid);
@@ -32,7 +30,6 @@ public:
     float Integration(Cell c) const { return m_Integration[m_Grid.Index(c)]; }
     const std::vector<float>& Integrations() const { return m_Integration; }
     Vec2 Direction(Cell c) const { return m_Direction[m_Grid.Index(c)]; }
-    bool HasLineOfSight(Cell c) const { return m_LineOfSight[m_Grid.Index(c)] != 0; }
     float MaxIntegration() const { return m_MaxIntegration; }
     // The covered cells, from the goal outward (increasing integration).
     const std::vector<int>& Order() const { return m_Order; }
@@ -46,14 +43,10 @@ public:
     static constexpr float kUnreached = 1e30f;
 
 private:
-    bool LineOfSight(Cell from, Cell to) const;
-    bool SegmentClear(Vec2 a, Vec2 b) const;
-
     const Grid& m_Grid;
     Cell m_Goal{};
     std::vector<float> m_Integration;
     std::vector<Vec2> m_Direction;
-    std::vector<std::uint8_t> m_LineOfSight;
     std::vector<int> m_Order;
     float m_MaxIntegration{};
     std::uint64_t m_Revision{0};

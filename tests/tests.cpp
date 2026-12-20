@@ -219,11 +219,9 @@ TEST(flow_points_toward_goal_and_around_walls)
     FlowField field(g);
     const Cell goal{8, 3};
     field.Build(goal, {1});
-    // Visible from (8,0): points straight at the goal.
-    CHECK(field.HasLineOfSight({8, 0}));
+    // In the open, straight above the goal: points straight down at it.
     CHECK(field.Direction({8, 0}).y > 0.99f);
-    // Behind the wall there is no line of sight; following the flow must still arrive.
-    CHECK(!field.HasLineOfSight({2, 3}));
+    // Behind the wall: following the flow must go around it and arrive.
     Vec2 p = Grid::CellCenter({2, 3});
     for (int i = 0; i < 200 && Grid::CellAt(p) != goal; ++i) {
         p += field.Sample(p) * 0.25f;
@@ -245,7 +243,6 @@ TEST(no_corner_cutting)
     // step is not allowed: the cost must be 1 + 1 = 2, not sqrt(2).
     CHECK_NEAR(field.Integration({2, 1}), 1.f, 1e-4f);
     CHECK_NEAR(field.Integration({1, 0}), 3.f, 1e-4f);
-    CHECK(!field.HasLineOfSight({0, 0}));
 }
 
 TEST(navigator_only_activates_needed_sectors)

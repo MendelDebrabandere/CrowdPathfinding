@@ -1,18 +1,10 @@
 #include "crowdpath/FlowField.h"
 
-
 #include <algorithm>
 #include <cmath>
 #include <queue>
 
 namespace crowdpath {
-
-namespace {
-// Fast marching distances run a few percent above the true straight-line
-// distance in diagonal directions; cells within this margin still get the
-// exact line-of-sight test.
-constexpr float kLineOfSightSlack = 1.09f;
-} // namespace
 
 FlowField::FlowField(const Grid& grid)
     : m_Grid{grid}
@@ -25,7 +17,6 @@ void FlowField::Clear()
     const std::size_t n = static_cast<std::size_t>(m_Grid.Width()) * m_Grid.Height();
     m_Integration.assign(n, kUnreached);
     m_Direction.assign(n, Vec2{});
-    m_LineOfSight.assign(n, 0);
     m_Order.clear();
     m_MaxIntegration = 0.f;
     ++m_Revision;
@@ -107,31 +98,13 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
         }
     }
 
-    // 2. Line of sight. A cell can only see the goal if its walking cost is
-    // (about) the straight-line distance, so the (expensive) ray test is
-    // skipped for every cell that had to walk around something (a wall, rough
-    // terrain or a crowd).
-    for (int index : visited) {
-        const Cell c = m_Grid.CellAt(index);
-        const float dx = static_cast<float>(std::abs(c.x - goal.x));
-        const float dy = static_cast<float>(std::abs(c.y - goal.y));
-        const float straight = std::sqrt(dx * dx + dy * dy);
-        if (m_Integration[index] <= straight * kLineOfSightSlack + 1.f && LineOfSight(c, goal))
-            m_LineOfSight[index] = 1;
-    }
-
-    // 3. Flow field: point at the goal if visible, otherwise at the cheapest neighbour.
+    // 2. Flow field: every cell points down the slope of the integration field.
     for (int index : visited) {
         m_MaxIntegration = std::max(m_MaxIntegration, m_Integration[index]);
         const Cell c = m_Grid.CellAt(index);
         if (c == goal)
             continue;
-        if (m_LineOfSight[index]) {
-            m_Direction[index] = (Grid::CellCenter(goal) - Grid::CellCenter(c)).Normalized();
-            continue;
-        }
-        // Otherwise walk down the slope of the integration field. Along each
-        // axis take the steeper downhill side (one-sided differences, so walls
+        // Along each axis take the steeper downhill side (one-sided differences, so walls
         // and unreached cells are never used).
         const int x = c.x;
         const int y = c.y;
@@ -156,62 +129,6 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
     }
 }
 
-bool FlowField::SegmentClear(Vec2 a, Vec2 b) const
-{
-    // Exact grid traversal of the segment (Amanatides & Woo): every cell it
-    // touches must be open. When it passes exactly through a cell corner, both
-    // side cells must be open, so it never squeezes diagonally between walls.
-    Cell c = Grid::CellAt(a);
-    const Cell end = Grid::CellAt(b);
-    const Vec2 d = b - a;
-    const int sx = d.x > 0.f ? 1 : -1;
-    const int sy = d.y > 0.f ? 1 : -1;
-    constexpr float kFar = 1e30f;
-    const float deltaX = d.x != 0.f ? std::abs(1.f / d.x) : kFar;
-    const float deltaY = d.y != 0.f ? std::abs(1.f / d.y) : kFar;
-    float tMaxX = d.x != 0.f ? ((sx > 0 ? c.x + 1 - a.x : a.x - c.x) * deltaX) : kFar;
-    float tMaxY = d.y != 0.f ? ((sy > 0 ? c.y + 1 - a.y : a.y - c.y) * deltaY) : kFar;
-
-    if (!m_Grid.IsWalkable(c))
-        return false;
-    const int steps = std::abs(end.x - c.x) + std::abs(end.y - c.y);
-    for (int i = 0; i < steps && !(c == end); ++i) {
-        if (std::abs(tMaxX - tMaxY) < 1e-6f) {
-            if (!m_Grid.IsWalkable({c.x + sx, c.y}) || !m_Grid.IsWalkable({c.x, c.y + sy}))
-                return false;
-            c.x += sx;
-            c.y += sy;
-            tMaxX += deltaX;
-            tMaxY += deltaY;
-            ++i;
-        } else if (tMaxX < tMaxY) {
-            c.x += sx;
-            tMaxX += deltaX;
-        } else {
-            c.y += sy;
-            tMaxY += deltaY;
-        }
-        if (!m_Grid.IsWalkable(c))
-            return false;
-    }
-    return true;
-}
-
-bool FlowField::LineOfSight(Cell from, Cell to) const
-{
-    // A cell "sees" the goal only if every point in it does, so an agent
-    // anywhere in the cell can walk straight to the goal. Testing the segments
-    // from the cell's (slightly inset) corners is enough for that.
-    constexpr float kInset = 0.02f;
-    const Vec2 target = Grid::CellCenter(to);
-    const float x0 = from.x + kInset;
-    const float x1 = from.x + 1.f - kInset;
-    const float y0 = from.y + kInset;
-    const float y1 = from.y + 1.f - kInset;
-    return SegmentClear({x0, y0}, target) && SegmentClear({x1, y0}, target) &&
-           SegmentClear({x0, y1}, target) && SegmentClear({x1, y1}, target);
-}
-
 Vec2 FlowField::Sample(Vec2 world) const
 {
     const Cell c = Grid::CellAt(world);
@@ -219,8 +136,6 @@ Vec2 FlowField::Sample(Vec2 world) const
         return {};
     if (c == m_Goal)
         return {};
-    if (HasLineOfSight(c))
-        return (Grid::CellCenter(m_Goal) - world).Normalized();
 
     // Bilinear blend of the four nearest cell directions. Cells outside the
     // field (walls, inactive sectors) are skipped and the weights renormalised.
