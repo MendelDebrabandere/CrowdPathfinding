@@ -1,0 +1,322 @@
+// Small self-contained test runner: no external test framework needed.
+#include "crowdpath/Crowd.h"
+#include "crowdpath/FlowField.h"
+#include "crowdpath/Grid.h"
+#include "crowdpath/Navigator.h"
+#include "crowdpath/SectorGraph.h"
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace crowdpath;
+
+namespace {
+
+struct TestCase {
+    const char* name;
+    std::function<void()> fn;
+};
+std::vector<TestCase>& Registry()
+{
+    static std::vector<TestCase> tests;
+    return tests;
+}
+int g_Failures = 0;
+
+struct Register {
+    Register(const char* name, std::function<void()> fn) { Registry().push_back({name, std::move(fn)}); }
+};
+
+#define TEST(name) \
+    static void name(); \
+    static Register reg_##name{#name, name}; \
+    static void name()
+
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++g_Failures; \
+        } \
+    } while (0)
+
+#define CHECK_NEAR(a, b, eps) CHECK(std::fabs((a) - (b)) <= (eps))
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+
+TEST(grid_from_ascii)
+{
+    const Grid g = Grid::FromAscii(
+        "..#\n"
+        ".3.\n", 2);
+    CHECK(g.Width() == 3);
+    CHECK(g.Height() == 2);
+    CHECK(g.SectorsX() == 2);
+    CHECK(g.SectorsY() == 1);
+    CHECK(!g.IsWalkable({2, 0}));
+    CHECK(g.Cost({1, 1}) == 3);
+    CHECK(!g.IsWalkable({-1, 0}));
+    CHECK(g.SectorOf({2, 1}) == 1);
+}
+
+TEST(portals_split_by_walls)
+{
+    // Two 4x4 sectors side by side; the shared border has one wall in the middle,
+    // so there must be two separate portals.
+    const Grid g = Grid::FromAscii(
+        "........\n"
+        "........\n"
+        "...##...\n"
+        "........\n", 4);
+    const SectorGraph graph(g);
+    CHECK(graph.Portals().size() == 2);
+}
+
+TEST(path_in_open_field_is_straight)
+{
+    Grid g(40, 10, 10);
+    const SectorGraph graph(g);
+    const auto path = graph.FindPath({1, 5}, {38, 5});
+    CHECK(path.has_value());
+    if (path) {
+        CHECK(path->sectors.size() == 4);
+        CHECK(path->sectors.front() == 0);
+        CHECK(path->sectors.back() == 3);
+        // Portals are entered at their middle cell, so the estimate may be a
+        // little longer than the true straight-line distance of 37.
+        CHECK(path->cost >= 37.f - 1e-3f);
+        CHECK(path->cost <= 37.f * 1.05f);
+    }
+}
+
+TEST(path_goes_around_wall)
+{
+    // A wall splits the map except for a gap at the bottom.
+    Grid g = Grid::FromAscii(
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n"
+        "....................\n", 5);
+    const SectorGraph graph(g);
+    const auto path = graph.FindPath({8, 0}, {12, 0});
+    CHECK(path.has_value());
+    if (path) {
+        // Straight line would be 4; the detour through the gap is much longer.
+        CHECK(path->cost > 16.f);
+        // The route must dip into the bottom row of sectors, where the gap is.
+        bool usesBottomRow = false;
+        for (int s : path->sectors)
+            usesBottomRow = usesBottomRow || s / g.SectorsX() == 1;
+        CHECK(usesBottomRow);
+    }
+}
+
+TEST(unreachable_goal_returns_nothing)
+{
+    const Grid g = Grid::FromAscii(
+        ".....#....\n"
+        ".....#....\n"
+        ".....#....\n", 5);
+    const SectorGraph graph(g);
+    CHECK(!graph.FindPath({0, 0}, {9, 0}).has_value());
+    CHECK(!graph.FindPath({0, 0}, {5, 0}).has_value()); // goal inside a wall
+}
+
+TEST(disconnected_pocket_in_sector_is_not_used)
+{
+    // Sector 0 (left 5 columns) holds a walled-off pocket. A route that tries to
+    // go through the pocket would be invalid; A* must not report one.
+    const Grid g = Grid::FromAscii(
+        "..#..\n"
+        "..#..\n"
+        "###..\n"
+        ".....\n"
+        ".....\n", 5);
+    const SectorGraph graph(g);
+    CHECK(!graph.FindPath({0, 0}, {4, 4}).has_value());
+    CHECK(graph.FindPath({3, 0}, {0, 4}).has_value());
+}
+
+TEST(goal_tree_matches_astar)
+{
+    // Random maps: the one-Dijkstra-for-everyone route must cost the same as a
+    // separate A* query for every start cell.
+    std::uint32_t seed = 12345;
+    auto next = [&] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    for (int map = 0; map < 5; ++map) {
+        Grid g(40, 40, 8);
+        for (int i = 0; i < 400; ++i)
+            g.SetCost({static_cast<int>(next() % 40), static_cast<int>(next() % 40)}, Grid::kWall);
+        SectorGraph graph(g);
+        const Cell goal{static_cast<int>(next() % 40), static_cast<int>(next() % 40)};
+        g.SetCost(goal, Grid::kOpen);
+        graph.Rebuild();
+        graph.BuildGoalTree(goal);
+        for (int y = 0; y < 40; y += 3) {
+            for (int x = 0; x < 40; x += 3) {
+                const auto a = graph.FindPath({x, y}, goal);
+                const auto b = graph.RouteToGoal({x, y});
+                CHECK(a.has_value() == b.has_value());
+                if (a && b) {
+                    CHECK_NEAR(a->cost, b->cost, 1e-2f);
+                    CHECK(b->sectors.front() == g.SectorOf({x, y}));
+                    CHECK(b->sectors.back() == g.SectorOf(goal));
+                }
+            }
+        }
+    }
+}
+
+TEST(integration_field_is_octile_distance_in_open_field)
+{
+    Grid g(20, 20, 10);
+    FlowField field(g);
+    field.Build({0, 0}, std::vector<std::uint8_t>(g.SectorCount(), 1));
+    CHECK_NEAR(field.Integration({0, 0}), 0.f, 1e-4f);
+    CHECK_NEAR(field.Integration({5, 0}), 5.f, 1e-4f);
+    CHECK_NEAR(field.Integration({3, 3}), 3.f * 1.41421356f, 1e-3f);
+    CHECK_NEAR(field.Integration({19, 10}), 9.f + 10.f * 1.41421356f, 1e-3f);
+}
+
+TEST(rough_terrain_costs_more)
+{
+    const Grid g = Grid::FromAscii(
+        "..........\n"
+        "..99999...\n"
+        "..........\n", 10);
+    FlowField field(g);
+    field.Build({9, 1}, {1});
+    // Walking straight through cost-9 cells is worse than stepping around them.
+    CHECK(field.Integration({0, 1}) < 9.f + 9.f * 5.f);
+}
+
+TEST(flow_points_toward_goal_and_around_walls)
+{
+    const Grid g = Grid::FromAscii(
+        "..........\n"
+        "..........\n"
+        "....#.....\n"
+        "....#.....\n"
+        "..........\n", 10);
+    FlowField field(g);
+    const Cell goal{8, 3};
+    field.Build(goal, {1});
+    // Visible from (8,0): points straight at the goal.
+    CHECK(field.HasLineOfSight({8, 0}));
+    CHECK(field.Direction({8, 0}).y > 0.99f);
+    // Behind the wall there is no line of sight; following the flow must still arrive.
+    CHECK(!field.HasLineOfSight({2, 3}));
+    Vec2 p = Grid::CellCenter({2, 3});
+    for (int i = 0; i < 200 && Grid::CellAt(p) != goal; ++i) {
+        p += field.Sample(p) * 0.25f;
+        if (!g.IsWalkable(Grid::CellAt(p)))
+            break;
+    }
+    CHECK(Grid::CellAt(p) == goal);
+}
+
+TEST(no_corner_cutting)
+{
+    const Grid g = Grid::FromAscii(
+        "...\n"
+        ".#.\n"
+        "...\n", 10);
+    FlowField field(g);
+    field.Build({2, 2}, {1});
+    // From (1,0) to (2,1) diagonally would clip the wall's corner, so that
+    // step is not allowed: the cost must be 1 + 1 = 2, not sqrt(2).
+    CHECK_NEAR(field.Integration({2, 1}), 1.f, 1e-4f);
+    CHECK_NEAR(field.Integration({1, 0}), 3.f, 1e-4f);
+    CHECK(!field.HasLineOfSight({0, 0}));
+}
+
+TEST(navigator_only_activates_needed_sectors)
+{
+    Grid g(100, 100, 10);
+    Navigator nav(g);
+    nav.SetGoal({95.5f, 5.5f});
+    nav.Update({Vec2{5.5f, 5.5f}});
+    // A straight route along the top row of sectors: 10 sectors, not 100.
+    CHECK(nav.Stats().activeSectors == 10);
+    CHECK(nav.CanReachGoal({5.5f, 5.5f}));
+    CHECK(!nav.CanReachGoal({5.5f, 95.5f}));
+}
+
+TEST(navigator_handles_unreachable_agents_and_wall_edits)
+{
+    Grid g = Grid::FromAscii(
+        "..........#.........\n"
+        "..........#.........\n"
+        "..........#.........\n", 10);
+    Navigator nav(g);
+    nav.SetGoal({18.5f, 1.5f});
+    nav.Update({Vec2{1.5f, 1.5f}});
+    CHECK(!nav.CanReachGoal({1.5f, 1.5f}));
+    CHECK(nav.Stats().unreachableCells == 1);
+    nav.Update({Vec2{1.5f, 1.5f}});
+    CHECK(nav.Stats().pathQueriesLastUpdate == 0); // remembered, no new query
+
+    g.SetCost({10, 2}, Grid::kOpen); // open a door
+    nav.Update({Vec2{1.5f, 1.5f}});
+    CHECK(nav.CanReachGoal({1.5f, 1.5f}));
+}
+
+TEST(crowd_reaches_goal_without_entering_walls)
+{
+    Grid g = Grid::FromAscii(
+        "..............................\n"
+        "..............................\n"
+        "..........#########...........\n"
+        "..........#.......#...........\n"
+        "..........#.......#...........\n"
+        "..........#.......#...........\n"
+        "..........#...................\n"
+        "..........#...................\n"
+        "..........#########...........\n"
+        "..............................\n", 10);
+    Navigator nav(g);
+    nav.SetGoal({14.5f, 5.5f}); // inside the walled room, entrance on the right
+    Crowd crowd(g);
+    crowd.AddCluster({3.f, 5.f}, 50, 2.f);
+    CHECK(crowd.Size() == 50);
+
+    for (int frame = 0; frame < 60 * 20; ++frame) {
+        nav.Update(crowd.Positions());
+        crowd.Update(1.f / 60.f, nav);
+        bool allOnOpenCells = true;
+        for (const Vec2& p : crowd.Positions())
+            allOnOpenCells = allOnOpenCells && g.IsWalkable(Grid::CellAt(p));
+        CHECK(allOnOpenCells);
+        if (!allOnOpenCells)
+            return;
+    }
+    int arrived = 0;
+    for (const Vec2& p : crowd.Positions())
+        if ((p - nav.Goal()).Length() < 4.f)
+            ++arrived;
+    CHECK(arrived == crowd.Size());
+}
+
+// ---------------------------------------------------------------------------
+
+int main()
+{
+    for (const TestCase& t : Registry()) {
+        const int before = g_Failures;
+        t.fn();
+        std::printf("%s %s\n", g_Failures == before ? "[ ok ]" : "[FAIL]", t.name);
+    }
+    std::printf("\n%zu tests, %d failed checks\n", Registry().size(), g_Failures);
+    return g_Failures == 0 ? 0 : 1;
+}

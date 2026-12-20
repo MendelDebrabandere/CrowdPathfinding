@@ -1,62 +1,135 @@
-# Crowd pathfinding
+# Crowd Pathfinding
 
-Github repo: https://github.com/MendelDebrabandere/CrowdPathfinding
+Flow-field pathfinding for large crowds, in modern C++ with no engine dependencies.
+Paint walls, drop a goal anywhere, and thousands of agents reroute live.
 
-I created a goal based vector field / flow field pathfinding algorithm.  
-All the code is in C++ in an custom engine from DAE.
+![Crowd pathfinding viewer](docs/screenshot.png)
 
-![Infinite_Examplegif](https://user-images.githubusercontent.com/95921047/212049584-7a818c75-f573-4051-ad22-eb996eeab01d.gif)
+The idea comes from Elijah Emerson's chapter
+[Crowd Pathfinding and Steering Using Flow Field Tiles](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf)
+(Game AI Pro, 2013), the approach used for the crowds in *Supreme Commander 2*.
 
+## Build and run
 
-## World Layout
-The world is broken up into individual sectors containing grid squares. Each sector contains 10 x 10 grid squares.
-There are also portal windows, where each portal window crosses a sector boundary. Portal windows begin and end at walls on either side of sector boundaries. There is one portal for each window side.
+You need a C++20 compiler and CMake 3.21 or newer. [raylib](https://www.raylib.com/)
+(for the viewer) is downloaded automatically the first time you configure.
 
+**CLion / Rider:** open the folder. Pick the `Release` profile and run the `viewer` target.
 
-Sectors: ![image](https://user-images.githubusercontent.com/95921047/211923820-b74d7c02-2c2c-43e0-a924-60603f6ad4e6.png)
-Portals: ![image](https://user-images.githubusercontent.com/95921047/211923879-3c4c400c-16e0-41d7-8897-bcbaee9fec44.png)
+**Visual Studio 2022 or newer:** *File → Open → Folder*, choose the `Release` configuration and
+start `viewer.exe`.
 
-## Data field types
-For each sector there are 3 different 10 x 10 arrays/fields of data. These three types are
-1. Type field: Contains data over what the cell is. ex: wall / inaccessible / walkable
-2. Heat field: A field containing the distance from the goal for each cell.
-3. Flow field: A field containing 'path to goal' directions.
+**Command line:**
 
-## Creating a path
-If a valid goal position is made and there are agents in the world, pathes will be created. The algorithm will first run A* pathfinding on the sectors and portals and
-find the most efficient path on a sector level. This process happens for all agents unless there is already a path to the sector of the agent or a previous path passed
-the sector the agent.  
-When this stage is completed you have the sectors that will be used by the agents to go to the goal so you dont have to calculate a flow field
-for the whole world. And since the sectors are large, the A* pathes are 'short' and little CPU is used compaired A* on a larger scale.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+build/bin/viewer          # the interactive demo
+build/bin/tests           # unit tests
+build/bin/bench           # headless benchmark
+```
 
-Example of a generated path on a sector level: ![image](https://user-images.githubusercontent.com/95921047/211927171-ec0a552b-abc1-40ed-8263-8e2fbcb9c3f2.png)
-  
-    
-## Creating a Heat field
-After the path generation, a heat field is generated.  
-How to generate a distance based heat field:  
-We first create an empty list called the open list, and to this open list we will append the goal tile. This tile will be called the current node, and all the nodes arround it are the neighbor nodes. Now for each neighbor node we execute the next sequence:    
-First we will look if the selected node is a wall or not, if not we will look if the node has been visited before. If it has not, we give it the distance value of the current node + 1 and add it to the open list.  
-After doing this to each neighbor node, the current node is removed from the open list.  
-And this whole process is repeated untill the open list is empty. (by hitting walls or ends of sectors)  
-When done, each node will have been visited and assigned a distance from the goal node.  
+On Linux, install raylib's dependencies first:
+`sudo apt install libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`.
 
-Example of heat field generation: ![image](https://user-images.githubusercontent.com/95921047/211928745-2d88d51a-c864-4b92-ae6b-221b53cd5968.png)  
-(In this image the shade of red is rescaled to the sector it is in, making it look weird.)
+## Controls
 
-## Creating a flow field
-The last part is the creation of the flow field based on the heat field.  
-To create a vector we use a simplified version of a process called 'Kernel convolution' (A convolution Kernel will take information about it's neighbors and use it to modify its own information):  
-For each tile of the grid we look at the heat field values of the neighbor tiles and create a vector pointing to the lowest value.
+| Input | Action |
+| --- | --- |
+| Left mouse | Paint with the brush (wall, rough terrain or erase, `B` to switch) |
+| Right mouse | Erase |
+| `G` or Ctrl + left mouse | Move the goal |
+| `A` / Shift + `A` | Spawn 100 / 1000 agents at the cursor |
+| `S` | Scatter 1000 agents over the map |
+| `C` | Clear all agents |
+| `1`–`5` | Overlays: sector grid, portals, active sectors, heat map, flow field |
+| Middle mouse or Space + left mouse | Pan |
+| Mouse wheel | Zoom |
+| `F` / `P` / `R` | Fit view / pause / reload map |
 
-The vector points to the lowest distance value: ![image](https://user-images.githubusercontent.com/95921047/211929190-626b33ee-15a0-4f88-9ea5-a4cc8bed5226.png)
+Maps are PNG images, one pixel per cell: black is a wall, blue is outside the level,
+red is rough terrain (four times as expensive to cross) and anything else is open ground.
+Pass your own map as the first argument: `viewer mymap.png`.
 
-Example of flow field generation: ![image](https://user-images.githubusercontent.com/95921047/211928845-68f27aab-da72-4042-85ec-237e513cb06a.png)
+## How it works
 
+Computing one A* path per agent doesn't scale to thousands of agents. Flow fields flip the problem
+around: compute, once, *for every cell*, which way to walk to reach the goal. Then every agent just
+reads the direction under its feet. The trick is to avoid computing that field for the whole map.
 
-## Conclusion
-Now everything is done and all that is left is to set the agent's velocity to that of the vector of the cell that it is in and we have created flow field that can handle loads of agents in large worlds.  
-  
-sources:  
-https://www.youtube.com/watch?v=ZJZu3zLMYAc  
-http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf
+### 1. Sectors and portals
+
+The map is split into 10×10 sectors. Wherever two neighbouring sectors share an open stretch of
+border, that stretch is a **portal**. Inside each sector, a small Dijkstra search finds the walking
+distance between every pair of its portals. Together this forms a small graph: portals are the
+nodes, and the edges are real walking distances.
+
+Because edges are only created where an agent can actually walk between two portals, a sector that
+is split in two by a wall is handled correctly: the graph never routes agents through a part of a
+sector they cannot reach.
+
+### 2. Routing on the portal graph
+
+For a single query, `SectorGraph::FindPath` runs A* over the portal graph with an octile-distance
+heuristic. With a crowd all heading for one goal, `SectorGraph::BuildGoalTree` runs one Dijkstra
+backwards from the goal over the whole portal graph instead. After that, the route from any agent's
+sector is a lookup that follows the tree. Both give the same answer, and the tests check that on
+random maps.
+
+The sectors along the routes of all agents become **active**. Agents in the same sector share the
+work, so when the goal moves, 20,000 scattered agents need about a thousand cheap route lookups, not 20,000 A* searches.
+
+### 3. Integration and flow fields
+
+Over the active sectors only, a Dijkstra search from the goal fills in the **integration field**:
+the cost of walking from each cell to the goal. It allows 8-directional movement (no cutting
+through wall corners) and includes the terrain cost of every cell.
+
+The **flow field** is then the direction to walk in from each cell:
+
+* if the whole cell has an unobstructed straight line to the goal, point straight at the goal;
+* otherwise point at the cheapest neighbouring cell.
+
+The line-of-sight pass removes the 45-degree zig-zag paths typical of grid pathfinding. Agents also
+blend the directions of the four nearest cells, so they move smoothly instead of snapping between
+eight directions.
+
+### 4. Crowd simulation
+
+Each agent steers its velocity toward the flow direction, slows down near the goal, is pushed apart
+from overlapping neighbours (found with a spatial hash rebuilt every frame with a counting sort),
+and slides along walls. Agents are stored as flat arrays to keep the update cache friendly.
+
+### Editing the map
+
+Changing a cell bumps the grid's revision number. The navigator notices and rebuilds the portal graph,
+and agents get new routes on the next frame. On the included 100×100 map that takes well under a
+millisecond.
+
+## Performance
+
+`bench` builds a random 400×400 map (1,600 sectors, about 4,200 portals) with 20,000 agents and moves
+the goal every 3 seconds. Single-threaded, on one CPU core:
+
+| | Time per frame |
+| --- | --- |
+| Navigation (routing and fields) | ~2.5 ms on average, ~30 ms in the frame where the goal moves |
+| Crowd simulation (20,000 agents) | ~4 ms |
+
+## Project layout
+
+```
+core/       the library: Grid, SectorGraph, FlowField, Navigator, Crowd (no dependencies)
+viewer/     interactive raylib demo
+tests/      unit tests (no test framework needed)
+bench/      headless benchmark
+assets/     the default map
+```
+
+## History
+
+The first version of this project (January 2023) was a research assignment for the Gameplay
+Programming course at DAE (Digital Arts and Entertainment, Howest), built inside the course's
+framework. Version 2 is a standalone rewrite that fixes its pathfinding bugs and adds line of sight,
+smooth steering, collision avoidance, live wall editing, tests and a benchmark. The original code is
+still in the git history.

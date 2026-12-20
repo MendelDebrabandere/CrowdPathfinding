@@ -1,4 +1,11 @@
-bin/
-TempFiles/
+# Build output
+build/
+cmake-build-*/
+out/
+
+# IDEs
+.idea/
 .vs/
-x64/
+.vscode/
+*.user
+CMakeUserPresets.json
