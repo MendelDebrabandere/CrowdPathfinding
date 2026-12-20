@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crowd Pathfinding</title>
+<meta name="description" content="Flow-field pathfinding for thousands of agents, in the browser. Draw walls, move the goal and watch the crowd reroute.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1118; }
+  canvas { display: block; position: fixed; inset: 0; outline: none; touch-action: none; }
+  #status {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; color: #969eaf; font: 16px/1.4 system-ui, sans-serif; pointer-events: none;
+  }
+  #status b { color: #e8ecf4; font-size: 22px; font-weight: 600; }
+  #bar { width: 220px; height: 4px; border-radius: 2px; background: #1e2330; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: #50c8ff; transition: width .2s; }
+  #source {
+    position: fixed; top: 16px; right: 16px; padding: 8px 14px; border-radius: 8px;
+    background: rgba(10, 12, 18, .75); color: #e8ecf4; font: 15px system-ui, sans-serif; text-decoration: none;
+  }
+  #source:hover { background: rgba(80, 200, 255, .2); }
+</style>
+</head>
+<body>
+<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+<div id="status"><b>Crowd Pathfinding</b><span id="msg">Loading…</span><div id="bar"><i></i></div></div>
+<a id="source" href="https://github.com/MendelDebrabandere/CrowdPathfinding" target="_blank" rel="noopener">Source on GitHub</a>
+<script>
+  const status = document.getElementById('status');
+  const msg = document.getElementById('msg');
+  const bar = document.querySelector('#bar i');
+  const canvas = document.getElementById('canvas');
+  var Module = {
+    canvas,
+    print: (t) => console.log(t),
+    printErr: (t) => console.warn(t),
+    setStatus: (t) => {
+      const m = t.match(/\((\d+(?:\.\d+)?)\/(\d+)\)/);
+      if (m) bar.style.width = (100 * m[1] / m[2]) + '%';
+      if (!t) status.remove();
+    },
+    onRuntimeInitialized: () => { status.remove(); canvas.focus(); },
+  };
+  window.addEventListener('error', () => { msg.textContent = 'Something went wrong. Try a desktop browser with WebGL.'; });
+  // Keep keyboard focus on the simulation after clicking it.
+  canvas.addEventListener('pointerdown', () => canvas.focus());
+  if (matchMedia('(pointer: coarse)').matches)
+    msg.textContent = 'Loading… (made for a mouse and keyboard)';
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

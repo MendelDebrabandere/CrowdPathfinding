@@ -6,8 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CROWDPATH_BUILD_VIEWER "Build the interactive raylib viewer" ON)
-option(CROWDPATH_BUILD_TESTS "Build the unit tests" ON)
-option(CROWDPATH_BUILD_BENCH "Build the benchmark" ON)
+if(EMSCRIPTEN)
+    set(CROWDPATH_NATIVE_TOOLS OFF) # the browser build only needs the viewer
+else()
+    set(CROWDPATH_NATIVE_TOOLS ON)
+endif()
+option(CROWDPATH_BUILD_TESTS "Build the unit tests" ${CROWDPATH_NATIVE_TOOLS})
+option(CROWDPATH_BUILD_BENCH "Build the benchmark" ${CROWDPATH_NATIVE_TOOLS})
 
 # Put every executable in one folder.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -53,7 +58,12 @@ if(CROWDPATH_BUILD_VIEWER)
     install(DIRECTORY assets DESTINATION .)
     if(EMSCRIPTEN)
         set_target_properties(viewer PROPERTIES SUFFIX ".html")
-        target_link_options(viewer PRIVATE -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 --preload-file ${CMAKE_SOURCE_DIR}/assets@assets)
+        # Browser build: the starter maps and the font are packed into viewer.data.
+        set_target_properties(viewer PROPERTIES OUTPUT_NAME index)
+        target_link_options(viewer PRIVATE -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1
+            --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html
+            --preload-file ${CMAKE_SOURCE_DIR}/assets@assets)
+        set_property(TARGET viewer APPEND PROPERTY LINK_DEPENDS ${CMAKE_SOURCE_DIR}/web/shell.html)
     endif()
     set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT viewer)
 endif()

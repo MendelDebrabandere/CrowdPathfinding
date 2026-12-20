@@ -4,8 +4,9 @@
 // Usage: viewer [map.png]   (starter maps live in assets/maps)
 //
 // Controls: left drag draws walls, right drag erases, Ctrl + wheel changes the brush size, wheel zooms, middle click moves
-// the goal, middle drag or Space + drag pans, holding A sprays agents,
+// the goal (or G moves it to the cursor), middle drag or Space + drag pans, holding A sprays agents,
 // C clears them, P pauses, Tab switches the view mode, M or 1-6 switch map.
+// The key hints at the bottom can also be clicked.
 #include "Map.h"
 
 #include "crowdpath/Crowd.h"
@@ -84,6 +85,7 @@ struct App {
     Cell lastPaint{};
     int brush = 2;          // brush width in cells
     bool paused = false;
+    bool strokeBlocked = false; // the current mouse stroke started on the hint card
 
     // Middle button: a click moves the goal, a drag pans.
     Vector2 middlePressAt{};
@@ -95,6 +97,14 @@ struct App {
     std::uint64_t mapTextureRevision = 0;
     std::uint64_t heatTextureRevision = 0;
     std::vector<Color> pixels;
+
+    // Clickable key hints, laid out by DrawControls on the previous frame.
+    struct HintButton {
+        Rectangle rect;
+        KeyboardKey key;
+    };
+    std::vector<HintButton> hintButtons;
+    Rectangle hintCard{};
 };
 
 App g_App;
@@ -270,8 +280,15 @@ void HandleInput(App& app)
         }
     }
 
-    // Walls: left drag draws, right drag erases.
-    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space) {
+    // Walls: left drag draws, right drag erases. A stroke can't start on the hint card.
+    const bool overCard = CheckCollisionPointRec(GetMousePosition(), app.hintCard);
+    if ((IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) && overCard)
+        app.strokeBlocked = true;
+    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+        app.strokeBlocked = false;
+    if (app.strokeBlocked) {
+        app.hasLastPaint = false;
+    } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !space) {
         Paint(app, mouse, Grid::kWall);
     } else if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Paint(app, mouse, Grid::kOpen);
@@ -279,7 +296,15 @@ void HandleInput(App& app)
         app.hasLastPaint = false;
     }
 
-    if (IsKeyPressed(KEY_M)) {
+    // A click on one of the key hints at the bottom does what the key does.
+    KeyboardKey clicked = KEY_NULL;
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        for (const App::HintButton& button : app.hintButtons)
+            if (CheckCollisionPointRec(GetMousePosition(), button.rect))
+                clicked = button.key;
+    auto pressed = [clicked](KeyboardKey key) { return IsKeyPressed(key) || clicked == key; };
+
+    if (pressed(KEY_M)) {
         LoadMapAt(app, app.mapIndex + (shift ? -1 : 1));
         return;
     }
@@ -289,16 +314,20 @@ void HandleInput(App& app)
             return;
         }
 
+    // G moves the goal to the cursor, for touchpads without a middle button.
+    if (IsKeyPressed(KEY_G) && app.grid.IsWalkable(mouseCell))
+        app.navigator->SetGoal(Grid::CellCenter(mouseCell));
+
     // Holding A sprays agents around the cursor (about 2,000 per second).
     if (IsKeyDown(KEY_A) && app.grid.IsWalkable(mouseCell)) {
         const int count = std::max(1, static_cast<int>(2000.f * GetFrameTime()));
         app.crowd->AddCluster(mouse, count, 2.5f, static_cast<std::uint32_t>(GetTime() * 100000.0));
     }
-    if (IsKeyPressed(KEY_C))
+    if (pressed(KEY_C))
         app.crowd->Clear();
-    if (IsKeyPressed(KEY_P))
+    if (pressed(KEY_P))
         app.paused = !app.paused;
-    if (IsKeyPressed(KEY_TAB))
+    if (pressed(KEY_TAB))
         app.view = static_cast<View>((static_cast<int>(app.view) + 1) % static_cast<int>(View::Count));
 }
 
@@ -417,6 +446,7 @@ struct HintPart {
 struct Hint {
     std::vector<HintPart> parts;
     std::string label;
+    KeyboardKey click = KEY_NULL; // clicking the hint presses this key
 };
 
 constexpr Color kKeyFace{52, 58, 76, 255};
@@ -472,7 +502,7 @@ void DrawGlyph(const Font& font, const HintPart& part, float x, float y)
     }
 }
 
-void DrawControls(const App& app)
+void DrawControls(App& app)
 {
     const Font& font = app.font;
     const std::vector<Hint> hints = {
@@ -480,11 +510,12 @@ void DrawControls(const App& app)
         {{{Glyph::MouseRight}}, "Erase"},
         {{{Glyph::Key, "Ctrl"}, {Glyph::Plus}, {Glyph::MouseWheel}}, "Brush"},
         {{{Glyph::MouseMiddle}}, "Click goal, drag pan"},
+        {{{Glyph::Key, "G"}}, "Goal to cursor"},
         {{{Glyph::Key, "A"}}, "Hold for agents"},
-        {{{Glyph::Key, "C"}}, "Clear"},
-        {{{Glyph::Key, "P"}}, app.paused ? "Resume" : "Pause"},
-        {{{Glyph::Key, "M"}}, "Map"},
-        {{{Glyph::Key, "Tab"}}, std::string("View mode: ") + ViewName(app.view)},
+        {{{Glyph::Key, "C"}}, "Clear", KEY_C},
+        {{{Glyph::Key, "P"}}, app.paused ? "Resume" : "Pause", KEY_P},
+        {{{Glyph::Key, "M"}}, "Map", KEY_M},
+        {{{Glyph::Key, "Tab"}}, std::string("View mode: ") + ViewName(app.view), KEY_TAB},
     };
     constexpr float kGap = 5.f;       // between a hint's glyphs and its label
     constexpr float kSpacing = 22.f;  // between hints
@@ -512,12 +543,21 @@ void DrawControls(const App& app)
         rowWidth[i / perRow] += hintWidth(hints[i]) + (i % perRow ? kSpacing : 0.f);
     for (float w : rowWidth)
         widest = std::max(widest, w);
-    DrawRectangleRounded({(GetScreenWidth() - widest) / 2.f - 18.f, cardY, widest + 36.f, cardH}, 0.3f, 8, kCard);
+    app.hintCard = {(GetScreenWidth() - widest) / 2.f - 18.f, cardY, widest + 36.f, cardH};
+    DrawRectangleRounded(app.hintCard, 0.3f, 8, kCard);
 
+    app.hintButtons.clear();
     for (std::size_t r = 0; r < rows; ++r) {
         float x = (GetScreenWidth() - rowWidth[r]) / 2.f;
         const float y = cardY + 12.f + r * kRowH;
         for (std::size_t i = r * perRow; i < std::min(hints.size(), (r + 1) * perRow); ++i) {
+            if (hints[i].click != KEY_NULL) {
+                // Clickable: light up under the mouse.
+                const Rectangle rect{x - 6.f, y - 4.f, hintWidth(hints[i]) + 12.f, kGlyphH + 8.f};
+                app.hintButtons.push_back({rect, hints[i].click});
+                if (CheckCollisionPointRec(GetMousePosition(), rect))
+                    DrawRectangleRounded(rect, 0.3f, 6, Fade(kHighlight, 0.16f));
+            }
             for (const HintPart& part : hints[i].parts) {
                 DrawGlyph(font, part, x, y);
                 x += GlyphWidth(font, part) + kGap;
@@ -529,7 +569,7 @@ void DrawControls(const App& app)
     }
 }
 
-void DrawHud(const App& app)
+void DrawHud(App& app)
 {
     const Font& font = app.font;
     char buf[192];

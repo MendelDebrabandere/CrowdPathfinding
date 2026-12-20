@@ -4,6 +4,9 @@ Flow-field pathfinding for large crowds, in modern C++ with no engine dependenci
 agents share one goal, spread over the available routes to avoid jams, and re-route live when the
 goal moves or walls are drawn.
 
+**[▶ Try it in your browser](https://mendeldebrabandere.github.io/CrowdPathfinding/)**: draw walls,
+move the goal and watch the crowd reroute. Same C++ code, compiled to WebAssembly.
+
 <p align="center"><img src="docs/hero.gif" width="480" alt="6,000 agents on the Badlands map; each time the goal moves, the crowd splits over several longer but emptier routes instead of jamming the shortest one"></p>
 
 Inspired by Elijah Emerson's
@@ -176,12 +179,26 @@ On Linux, first install
 | `Ctrl` + wheel | Brush size |
 | Wheel | Zoom |
 | Middle drag, or `Space` + drag | Pan |
-| Middle click | Move the goal |
+| Middle click, or `G` | Move the goal (`G` moves it to the cursor) |
 | Hold `A` | Spray agents |
 | `C` | Clear agents |
 | `P` | Pause |
 | `Tab` | View mode: agents, heat map, flow field, sectors and portals |
 | `M` or `1`–`6` | Next starter map (`Shift`+`M` goes back) |
+
+The key hints at the bottom of the window can also be clicked.
+
+### Browser build
+
+The [browser demo](https://mendeldebrabandere.github.io/CrowdPathfinding/) is the same viewer built
+with [Emscripten](https://emscripten.org/). GitHub Actions builds and publishes it on every push to
+`main`. To build it yourself:
+
+```sh
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release -DPLATFORM=Web
+cmake --build build-web
+python -m http.server -d build-web/bin   # then open http://localhost:8000
+```
 
 ### Maps
 
