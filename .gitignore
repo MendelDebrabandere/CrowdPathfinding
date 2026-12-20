@@ -9,3 +9,6 @@ out/
 .vscode/
 *.user
 CMakeUserPresets.json
+
+# Editor backups
+*~
