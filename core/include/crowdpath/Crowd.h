@@ -11,18 +11,21 @@ namespace crowdpath {
 class Navigator;
 
 struct CrowdSettings {
-    float radius = 0.3f;            // agent radius in cells
-    float maxSpeed = 6.f;           // cells per second
-    float steering = 8.f;           // how quickly velocity turns toward the flow (1/s)
-    float separation = 30.f;        // push strength between overlapping agents
-    float arriveRadius = 1.5f;      // agents slow down inside this distance of the goal
+    float radius = 0.3f;        // agent radius in cells
+    float maxSpeed = 6.f;       // cells per second
+    float steering = 6.f;       // how quickly velocity turns toward the flow (1/s)
+    float arriveRadius = 1.5f;  // agents slow down inside this distance of the goal
+    float separation = 0.6f;    // share of an overlap removed per frame (0..1)
 };
 
 // A crowd of simple circular agents. Each frame an agent
-//  - steers its velocity toward the flow field direction,
-//  - is pushed apart from overlapping neighbours (found with a spatial hash),
-//  - and is pushed out of wall cells.
-// Data is stored as flat arrays so tens of thousands of agents stay cache friendly.
+//  1. steers its velocity smoothly toward the flow-field direction,
+//  2. moves,
+//  3. is pushed out of agents it overlaps (position-based, so there is no
+//     springy bouncing), using a spatial hash to find neighbours,
+//  4. slides along walls.
+// The agents are re-ordered by grid cell every frame, so neighbours sit close
+// together in memory and the collision pass stays cache friendly.
 class Crowd {
 public:
     explicit Crowd(const Grid& grid, CrowdSettings settings = {});
@@ -41,18 +44,24 @@ public:
     const CrowdSettings& Settings() const { return m_Settings; }
 
 private:
-    void BuildSpatialHash();
+    void SortIntoBuckets();
+    void Separate();
     void ResolveWalls(Vec2& position) const;
+    int BucketOf(Vec2 p) const;
 
     const Grid& m_Grid;
     CrowdSettings m_Settings;
     std::vector<Vec2> m_Position;
     std::vector<Vec2> m_Velocity;
 
-    // Spatial hash with one bucket per grid cell, rebuilt every frame with a
-    // counting sort: m_BucketStart[cell]..m_BucketStart[cell+1] index m_Sorted.
+    // Spatial hash with one bucket per grid cell. After SortIntoBuckets the
+    // agents of bucket b are m_BucketStart[b] .. m_BucketStart[b + 1] - 1.
+    // All buffers are kept between frames to avoid allocations.
     std::vector<int> m_BucketStart;
-    std::vector<int> m_Sorted;
+    std::vector<int> m_Bucket;
+    std::vector<int> m_Cursor;
+    std::vector<Vec2> m_ScratchPosition;
+    std::vector<Vec2> m_ScratchVelocity;
 };
 
 } // namespace crowdpath
