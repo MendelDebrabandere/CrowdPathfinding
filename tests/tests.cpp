@@ -5,6 +5,7 @@
 #include "crowdpath/Navigator.h"
 #include "crowdpath/SectorGraph.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -324,15 +325,58 @@ TEST(lookup_budget_spreads_work_but_covers_everyone)
         nav.Update(agents);
         ++updates;
     } while ((nav.Stats().lookupsPending || nav.Stats().pathQueriesLastUpdate > 0) && updates < 1000);
-    nav.Update(agents); // final field build
     CHECK(updates > 1);
-    bool allCovered = true;
-    for (const Vec2& a : agents)
-        allCovered = allCovered && nav.CanReachGoal(a);
+    // Field rebuilds are spaced out too, so give it up to a second at 60 fps.
+    bool allCovered = false;
+    for (int extra = 0; extra < 60 && !allCovered; ++extra) {
+        nav.Update(agents);
+        allCovered = true;
+        for (const Vec2& a : agents)
+            allCovered = allCovered && nav.CanReachGoal(a);
+    }
     CHECK(allCovered);
 }
 
 // ---------------------------------------------------------------------------
+
+TEST(congestion_spreads_crowd_over_both_openings)
+{
+    // A wall with a narrow gap close to the crowd and a wide opening farther
+    // away. Without congestion everyone squeezes through the gap; with it,
+    // part of the crowd takes the wide opening and everyone arrives sooner.
+    auto run = [](bool congestion, int& usedWide) {
+        Grid g(40, 20, 10);
+        for (int y = 0; y < 20; ++y)
+            if (y != 5 && !(y >= 13 && y <= 17))
+                g.SetCost({20, y}, Grid::kWall);
+        Navigator nav(g);
+        nav.Congestion().enabled = congestion;
+        Crowd crowd(g);
+        crowd.AddCluster({8.f, 6.f}, 400, 5.f);
+        nav.SetGoal({35.5f, 5.5f});
+        usedWide = 0;
+        for (int frame = 0; frame < 60 * 40; ++frame) {
+            nav.Update(crowd.Positions());
+            crowd.Update(1.f / 60.f, nav);
+            int through = 0, wide = 0;
+            for (const Vec2& p : crowd.Positions()) {
+                through += p.x > 21.f;
+                wide += p.x > 21.f && p.y > 10.f;
+            }
+            usedWide = std::max(usedWide, wide);
+            if (through >= crowd.Size() * 9 / 10)
+                return frame;
+        }
+        return 60 * 40;
+    };
+    int wideWithout = 0, wideWith = 0;
+    const int without = run(false, wideWithout);
+    const int with = run(true, wideWith);
+    std::printf("  90%% through: %.1f s without congestion, %.1f s with (%d vs %d agents took the wide opening)\n",
+                without / 60.0, with / 60.0, wideWithout, wideWith);
+    CHECK(wideWith > 2 * wideWithout);
+    CHECK(with < without * 3 / 4);
+}
 
 int main()
 {

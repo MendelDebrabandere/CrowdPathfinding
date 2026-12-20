@@ -24,7 +24,8 @@ void FlowField::Clear()
     ++m_Revision;
 }
 
-void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors)
+void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
+                      const std::vector<float>* extraCost)
 {
     Clear();
     m_Goal = goal;
@@ -61,7 +62,7 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors)
         const int y = index / w;
         // Walking from a neighbour into this cell costs this cell's terrain cost
         // (the search runs backwards from the goal).
-        const float enterCost = m_Grid.Costs()[index];
+        const float enterCost = m_Grid.Costs()[index] + (extraCost ? (*extraCost)[index] : 0.f);
         auto relax = [&](int nx, int ny, float stepLength) {
             const int ni = ny * w + nx;
             const float nd = dist + stepLength * enterCost;
@@ -83,7 +84,8 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors)
 
     // 2. Line of sight. A cell can only see the goal if its walking cost equals
     // the obstacle-free octile distance, so the (expensive) ray test is skipped
-    // for every cell that had to walk around something.
+    // for every cell that had to walk around something (a wall, rough terrain
+    // or a crowd).
     for (int index : visited) {
         const Cell c = m_Grid.CellAt(index);
         const float dx = static_cast<float>(std::abs(c.x - goal.x));

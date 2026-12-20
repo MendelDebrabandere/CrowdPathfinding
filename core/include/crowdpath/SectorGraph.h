@@ -53,6 +53,14 @@ public:
     bool HasGoalTree() const { return m_TreeGoal.has_value(); }
     void InvalidateGoalTree() { m_TreeGoal.reset(); }
 
+    // Extra cost for crossing each portal (one value per portal, e.g. how
+    // crowded it is). Used by FindPath and by the next BuildGoalTree.
+    void SetPortalPenalties(std::vector<float> penalties) { m_PortalPenalty = std::move(penalties); }
+    float PortalPenalty(int portal) const
+    {
+        return portal < static_cast<int>(m_PortalPenalty.size()) ? m_PortalPenalty[portal] : 0.f;
+    }
+
     const std::vector<Portal>& Portals() const { return m_Portals; }
 
     struct Edge {
@@ -75,11 +83,14 @@ private:
     // state 2p+1 enters sectorA.
     int SectorAfter(int state) const;
     int SectorBefore(int state) const;
+    // Cost of stepping through a portal in the direction of `state`.
+    float CrossCost(int state) const;
 
     const Grid& m_Grid;
     std::vector<Portal> m_Portals;
     std::vector<std::vector<Edge>> m_Edges;
     std::vector<std::vector<int>> m_PortalsInSector;
+    std::vector<float> m_PortalPenalty;
     std::uint64_t m_BuiltRevision{0};
 
     std::optional<Cell> m_TreeGoal;

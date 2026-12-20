@@ -21,7 +21,11 @@ class FlowField {
 public:
     explicit FlowField(const Grid& grid);
 
-    void Build(Cell goal, const std::vector<std::uint8_t>& activeSectors);
+    // `extraCost` (optional, one value per cell) is added to the cost of
+    // walking into a cell; the navigator uses it to make crowded cells look
+    // farther away, so agents spread over other routes.
+    void Build(Cell goal, const std::vector<std::uint8_t>& activeSectors,
+               const std::vector<float>* extraCost = nullptr);
     void Clear();
 
     bool Covers(Cell c) const { return m_Grid.InBounds(c) && m_Integration[m_Grid.Index(c)] < kUnreached; }

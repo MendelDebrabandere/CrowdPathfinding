@@ -49,6 +49,7 @@ void SectorGraph::Rebuild()
 
     m_BuiltRevision = m_Grid.Revision();
     m_TreeGoal.reset();
+    m_PortalPenalty.clear(); // portal indices changed
 }
 
 int SectorGraph::SectorAfter(int state) const
@@ -61,6 +62,11 @@ int SectorGraph::SectorBefore(int state) const
 {
     const Portal& p = m_Portals[state / 2];
     return state % 2 == 0 ? p.sectorA : p.sectorB;
+}
+
+float SectorGraph::CrossCost(int state) const
+{
+    return m_Grid.Cost(m_Portals[state / 2].CellIn(SectorAfter(state))) + PortalPenalty(state / 2);
 }
 
 void SectorGraph::BuildPortalsBetween(int sectorA, int sectorB, bool horizontalNeighbour)
@@ -205,7 +211,7 @@ std::optional<SectorPath> SectorGraph::FindPath(Cell start, Cell goal) const
         if (d == kInf)
             continue;
         const int state = stateOf(pi, p.sectorA == startSector);
-        push(state, d + m_Grid.Cost(p.CellIn(SectorAfter(state))), -1);
+        push(state, d + CrossCost(state), -1);
     }
 
     int bestState = -1;
@@ -233,7 +239,7 @@ std::optional<SectorPath> SectorGraph::FindPath(Cell start, Cell goal) const
                 continue; // that edge runs through the sector we just left
             const Portal& next = m_Portals[e.to];
             const int nextState = stateOf(e.to, next.sectorA == here);
-            push(nextState, g[state] + e.cost + m_Grid.Cost(next.CellIn(SectorAfter(nextState))), state);
+            push(nextState, g[state] + e.cost + CrossCost(nextState), state);
         }
     }
 
@@ -288,7 +294,7 @@ void SectorGraph::BuildGoalTree(Cell goal)
         // then walks to this state's portal, is a predecessor.
         const int q = state / 2;
         const int via = SectorBefore(state);
-        const float crossCost = m_Grid.Cost(m_Portals[q].CellIn(SectorAfter(state)));
+        const float crossCost = CrossCost(state);
         for (const Edge& e : m_Edges[q]) {
             if (e.sector != via)
                 continue;
@@ -325,7 +331,7 @@ std::optional<SectorPath> SectorGraph::RouteToGoal(Cell start) const
         if (d == kInf)
             continue;
         const int state = pi * 2 + (p.sectorA == startSector ? 0 : 1);
-        const float total = d + m_Grid.Cost(p.CellIn(SectorAfter(state))) + m_TreeCost[state];
+        const float total = d + CrossCost(state) + m_TreeCost[state];
         if (total < best) {
             best = total;
             bestState = state;
