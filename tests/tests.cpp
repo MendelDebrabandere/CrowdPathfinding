@@ -428,7 +428,7 @@ TEST(lookup_budget_spreads_work_but_covers_everyone)
             agents.push_back(Grid::CellCenter({x, y}));
 
     Navigator nav(g);
-    nav.SetLookupBudgetMs(0.001); // tiny budget: forces many updates
+    nav.SetLookupBudget(4); // tiny budget: forces many updates
     nav.SetGoal({100.5f, 100.5f});
     int updates = 0;
     do {
@@ -486,6 +486,31 @@ TEST(congestion_spreads_crowd_over_both_openings)
                 without / 60.0, with / 60.0, wideWithout, wideWith);
     CHECK(wideWith > 2 * wideWithout);
     CHECK(with < without * 3 / 4);
+}
+
+TEST(same_input_same_crowd)
+{
+    // No wall-clock budgets: two runs of the same scene end in exactly the
+    // same place, whatever the machine is doing meanwhile.
+    auto run = [] {
+        Grid g(120, 60, 10);
+        for (int y = 0; y < 60; ++y)
+            if (y != 10 && !(y >= 40 && y <= 44))
+                g.SetCost({60, y}, Grid::kWall);
+        Navigator nav(g);
+        nav.SetLookupBudget(3);
+        Crowd crowd(g);
+        crowd.AddCluster({20.f, 30.f}, 1500, 15.f);
+        nav.SetGoal({100.5f, 30.5f});
+        for (int frame = 0; frame < 60 * 8; ++frame) {
+            if (frame == 200)
+                nav.SetGoal({10.5f, 5.5f});
+            nav.Update(crowd.Positions());
+            crowd.Update(1.f / 60.f, nav);
+        }
+        return crowd.Positions();
+    };
+    CHECK(run() == run());
 }
 
 TEST(drawing_walls_keeps_the_queues)

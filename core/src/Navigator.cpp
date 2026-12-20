@@ -15,8 +15,9 @@ double MsSince(Clock::time_point start)
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-// Average time per frame that rebuilds for newly activated sectors may take.
-constexpr double kNewSectorsMsPerFrame = 2.0;
+// Average number of cells per update that full field rebuilds for changed
+// sectors may cost (about 2 ms on a desktop core).
+constexpr int kNewSectorsCellsPerUpdate = 16000;
 
 } // namespace
 
@@ -442,8 +443,7 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
     const auto pathStart = Clock::now();
     m_Stats.lookupsPending = false;
     auto outOfBudget = [&] {
-        return m_LookupBudgetMs > 0.0 && m_Stats.pathQueriesLastUpdate % 8 == 7 &&
-               MsSince(pathStart) > m_LookupBudgetMs;
+        return m_LookupBudget > 0 && m_Stats.pathQueriesLastUpdate >= m_LookupBudget;
     };
     // Looks up the route of one agent cell and marks its sectors in `active`
     // (and in `alsoMark`, when given).
@@ -533,18 +533,18 @@ void Navigator::Update(const std::vector<Vec2>& agentPositions)
     // every frame. When a real part of the crowd has no field to follow (the
     // goal just moved, or new agents were added), there is no waiting.
     const bool manyWaiting = waiting * 50 > agentPositions.size();
-    const auto rebuildDue = [&](double msPerFrame) {
-        return !m_FieldBuilt || m_FramesSinceFieldBuild * msPerFrame >= m_LastFieldMs;
+    const auto rebuildDue = [&](int cellsPerUpdate) {
+        return !m_FieldBuilt || static_cast<long long>(m_FramesSinceFieldBuild) * cellsPerUpdate >= m_LastFieldCells;
     };
     const bool waitForMoreRoutes = m_Stats.lookupsPending && m_FramesSinceFieldBuild < 10;
     const bool build = gridChanged ||
-                       (m_FieldDirty && !waitForMoreRoutes && (manyWaiting || rebuildDue(kNewSectorsMsPerFrame))) ||
-                       (m_CongestionChanged && rebuildDue(m_Congestion.fieldBudgetMsPerFrame));
+                       (m_FieldDirty && !waitForMoreRoutes && (manyWaiting || rebuildDue(kNewSectorsCellsPerUpdate))) ||
+                       (m_CongestionChanged && rebuildDue(m_Congestion.fieldBudgetCellsPerUpdate));
     if (build) {
         const auto fieldStart = Clock::now();
         m_Field.Build(goal, m_Active, m_HasCongestion ? &m_QueueCost : nullptr);
         m_Stats.fieldMs = MsSince(fieldStart);
-        m_LastFieldMs = m_Stats.fieldMs;
+        m_LastFieldCells = static_cast<long long>(m_Field.Order().size());
         m_FieldDirty = false;
         m_FieldBuilt = true;
         m_CongestionChanged = false;

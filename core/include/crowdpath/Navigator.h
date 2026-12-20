@@ -32,7 +32,9 @@ struct CongestionSettings {
     float smoothing = 0.5f;          // how far a changed wait moves toward its new value (0..1)
     int refreshFrames = 10;          // queues are re-counted every N frames
     float rebuildThreshold = 1.f;    // flow field rebuilt only if a cell's cost changed this much
-    double fieldBudgetMsPerFrame = 0.5; // average time per frame those rebuilds may take
+    int fieldBudgetCellsPerUpdate = 4000; // average cells per update those rebuilds may cost
+                                          // (all budgets count work, not time, so the result is
+                                          // the same on every machine)
     int rerouteFrames = 60;          // sector routes re-planned every N frames
 };
 
@@ -65,11 +67,12 @@ public:
     // Call once per frame with all agent positions (before moving them).
     void Update(const std::vector<Vec2>& agentPositions);
 
-    // Route lookups stop once this much time was spent in one update and
-    // continue in the next, so moving the goal for a huge crowd never causes
-    // one long frame. Agents that are not routed yet simply wait a few frames.
-    // Zero means no limit.
-    void SetLookupBudgetMs(double ms) { m_LookupBudgetMs = ms; }
+    // Route lookups stop after this many in one update and continue in the
+    // next, so moving the goal for a huge crowd never causes one long frame.
+    // Agents that are not routed yet simply wait a few frames. It counts
+    // lookups, not milliseconds, so the crowd behaves the same on every
+    // machine (and in the browser). Zero means no limit.
+    void SetLookupBudget(int lookups) { m_LookupBudget = lookups; }
 
     CongestionSettings& Congestion() { return m_Congestion; }
     // Per cell: the wait (in cells of walking) that its place in the queue
@@ -106,7 +109,7 @@ private:
     std::unordered_set<int> m_Unreachable; // cells we know cannot reach the goal
     bool m_FieldDirty{true};
     bool m_FieldBuilt{false};
-    double m_LookupBudgetMs{3.0};
+    int m_LookupBudget{200};
     int m_FramesSinceFieldBuild{0};
 
     CongestionSettings m_Congestion;
@@ -128,7 +131,7 @@ private:
     std::vector<float> m_QueueCost;      // what the field adds per cell
     bool m_HasCongestion{false};
     bool m_CongestionChanged{false};
-    double m_LastFieldMs{0.0};
+    long long m_LastFieldCells{0};
     int m_FramesSinceReroute{0};
     bool m_Rerouting{false};
     bool m_ReplanRequested{false};
