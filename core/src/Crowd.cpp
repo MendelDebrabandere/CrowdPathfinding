@@ -106,8 +106,13 @@ void Crowd::Update(float dt, const Navigator& navigator)
     // The velocity becomes the distance actually travelled, so an agent stuck
     // in a queue really slows down instead of pushing harder and harder.
     const float invDt = 1.f / dt;
-    for (int i = 0; i < Size(); ++i)
-        m_Velocity[i] = (m_Position[i] - m_ScratchPosition[i]) * invDt;
+    for (int i = 0; i < Size(); ++i) {
+        Vec2 v = (m_Position[i] - m_ScratchPosition[i]) * invDt;
+        const float speedSq = v.LengthSq();
+        if (speedSq > m_Settings.maxSpeed * m_Settings.maxSpeed) // e.g. pushed out of a new wall
+            v = v * (m_Settings.maxSpeed / std::sqrt(speedSq));
+        m_Velocity[i] = v;
+    }
 }
 
 void Crowd::Separate()
@@ -167,23 +172,28 @@ void Crowd::ResolveWalls(Vec2& p) const
 
     const Cell c = Grid::CellAt(p);
     if (!m_Grid.IsWalkable(c)) {
-        // Inside a wall (e.g. one was drawn on top of the agent): move to the
-        // nearest open neighbour cell.
-        float best = 1e9f;
-        Vec2 target = p;
-        for (int y = c.y - 1; y <= c.y + 1; ++y) {
-            for (int x = c.x - 1; x <= c.x + 1; ++x) {
-                if (!m_Grid.IsWalkable({x, y}))
-                    continue;
-                const Vec2 centre = Grid::CellCenter({x, y});
-                const float d = (centre - p).LengthSq();
-                if (d < best) {
-                    best = d;
-                    target = centre;
+        // Inside a wall (one was drawn on top of the agent): move to the
+        // nearest open cell, searching outward ring by ring.
+        for (int r = 1; r <= 64; ++r) {
+            float best = 1e9f;
+            Vec2 target = p;
+            for (int y = c.y - r; y <= c.y + r; ++y) {
+                for (int x = c.x - r; x <= c.x + r; ++x) {
+                    if (std::max(std::abs(x - c.x), std::abs(y - c.y)) != r || !m_Grid.IsWalkable({x, y}))
+                        continue;
+                    const Vec2 centre = Grid::CellCenter({x, y});
+                    const float d = (centre - p).LengthSq();
+                    if (d < best) {
+                        best = d;
+                        target = centre;
+                    }
                 }
             }
+            if (best < 1e9f) {
+                p = target;
+                return;
+            }
         }
-        p = target;
         return;
     }
 
