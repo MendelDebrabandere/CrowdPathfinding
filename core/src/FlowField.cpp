@@ -31,40 +31,65 @@ void FlowField::Build(Cell goal, const std::vector<std::uint8_t>& activeSectors)
     if (!m_Grid.IsWalkable(goal))
         return;
 
-    auto active = [&](Cell c) { return activeSectors[m_Grid.SectorOf(c)] != 0; };
+    const int w = m_Grid.Width();
+    const int h = m_Grid.Height();
+
+    // Cells the search may enter: walkable and inside an active sector.
+    // Precomputing this keeps the inner loop to plain array lookups.
+    std::vector<std::uint8_t> open(static_cast<std::size_t>(w) * h, 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            open[y * w + x] = m_Grid.IsWalkable({x, y}) && activeSectors[m_Grid.SectorOf({x, y})];
+    auto isOpen = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && open[y * w + x]; };
 
     // 1. Integration field: Dijkstra from the goal through the active sectors.
+    // Diagonal steps need both side cells open, so paths never cut wall corners.
     std::vector<int> visited;
     using Item = std::pair<float, int>;
-    std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
+    std::vector<Item> heapStorage;
+    heapStorage.reserve(4096);
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> heap(std::greater<>{}, std::move(heapStorage));
     m_Integration[m_Grid.Index(goal)] = 0.f;
-    open.push({0.f, m_Grid.Index(goal)});
-    while (!open.empty()) {
-        const auto [dist, index] = open.top();
-        open.pop();
+    heap.push({0.f, m_Grid.Index(goal)});
+    while (!heap.empty()) {
+        const auto [dist, index] = heap.top();
+        heap.pop();
         if (dist > m_Integration[index])
             continue;
         visited.push_back(index);
-        const Cell c = m_Grid.CellAt(index);
-        // Walking from n into c costs c's terrain cost (we search backwards).
-        const float enterCost = m_Grid.Cost(c);
-        ForEachNeighbour(m_Grid, c, [&](Cell n, float stepLength) {
-            if (!active(n))
-                return;
-            const int ni = m_Grid.Index(n);
+        const int x = index % w;
+        const int y = index / w;
+        // Walking from a neighbour into this cell costs this cell's terrain cost
+        // (the search runs backwards from the goal).
+        const float enterCost = m_Grid.Costs()[index];
+        auto relax = [&](int nx, int ny, float stepLength) {
+            const int ni = ny * w + nx;
             const float nd = dist + stepLength * enterCost;
             if (nd < m_Integration[ni]) {
                 m_Integration[ni] = nd;
-                open.push({nd, ni});
+                heap.push({nd, ni});
             }
-        });
+        };
+        const bool l = isOpen(x - 1, y), r = isOpen(x + 1, y), u = isOpen(x, y - 1), d = isOpen(x, y + 1);
+        if (l) relax(x - 1, y, 1.f);
+        if (r) relax(x + 1, y, 1.f);
+        if (u) relax(x, y - 1, 1.f);
+        if (d) relax(x, y + 1, 1.f);
+        if (l && u && isOpen(x - 1, y - 1)) relax(x - 1, y - 1, kSqrt2);
+        if (r && u && isOpen(x + 1, y - 1)) relax(x + 1, y - 1, kSqrt2);
+        if (l && d && isOpen(x - 1, y + 1)) relax(x - 1, y + 1, kSqrt2);
+        if (r && d && isOpen(x + 1, y + 1)) relax(x + 1, y + 1, kSqrt2);
     }
 
-    // 2. Line of sight. A cell sees the goal when the straight segment between
-    // the two cell centres stays on open cells.
+    // 2. Line of sight. A cell can only see the goal if its walking cost equals
+    // the obstacle-free octile distance, so the (expensive) ray test is skipped
+    // for every cell that had to walk around something.
     for (int index : visited) {
         const Cell c = m_Grid.CellAt(index);
-        if (LineOfSight(c, goal))
+        const float dx = static_cast<float>(std::abs(c.x - goal.x));
+        const float dy = static_cast<float>(std::abs(c.y - goal.y));
+        const float octile = std::max(dx, dy) + (kSqrt2 - 1.f) * std::min(dx, dy);
+        if (m_Integration[index] <= octile + 1e-3f && LineOfSight(c, goal))
             m_LineOfSight[index] = 1;
     }
 

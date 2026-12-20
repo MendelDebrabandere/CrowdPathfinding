@@ -16,6 +16,7 @@ struct NavigatorStats {
     double pathMs{};   // time spent in A* during the last update
     double fieldMs{};  // time spent building the flow field during the last update
     double graphMs{};  // time spent rebuilding portals during the last update
+    bool lookupsPending{}; // the lookup budget ran out; more routes follow next update
 };
 
 // Ties the pieces together for one shared goal:
@@ -35,6 +36,12 @@ public:
     // Call once per frame with all agent positions (before moving them).
     void Update(const std::vector<Vec2>& agentPositions);
 
+    // Route lookups stop once this much time was spent in one update and
+    // continue in the next, so moving the goal for a huge crowd never causes
+    // one long frame. Agents that are not routed yet simply wait a few frames.
+    // Zero means no limit.
+    void SetLookupBudgetMs(double ms) { m_LookupBudgetMs = ms; }
+
     Vec2 SampleFlow(Vec2 world) const { return m_Field.Sample(world); }
     bool CanReachGoal(Vec2 world) const { return m_Field.Covers(Grid::CellAt(world)); }
 
@@ -53,6 +60,8 @@ private:
     std::vector<std::uint8_t> m_Active;
     std::unordered_set<int> m_Unreachable; // cells we know cannot reach the goal
     bool m_FieldDirty{true};
+    double m_LookupBudgetMs{3.0};
+    int m_FramesSinceFieldBuild{0};
     NavigatorStats m_Stats;
 };
 

@@ -308,6 +308,30 @@ TEST(crowd_reaches_goal_without_entering_walls)
     CHECK(arrived == crowd.Size());
 }
 
+TEST(lookup_budget_spreads_work_but_covers_everyone)
+{
+    Grid g(200, 200, 10);
+    std::vector<Vec2> agents;
+    for (int y = 0; y < 200; y += 3)
+        for (int x = 0; x < 200; x += 3)
+            agents.push_back(Grid::CellCenter({x, y}));
+
+    Navigator nav(g);
+    nav.SetLookupBudgetMs(0.001); // tiny budget: forces many updates
+    nav.SetGoal({100.5f, 100.5f});
+    int updates = 0;
+    do {
+        nav.Update(agents);
+        ++updates;
+    } while ((nav.Stats().lookupsPending || nav.Stats().pathQueriesLastUpdate > 0) && updates < 1000);
+    nav.Update(agents); // final field build
+    CHECK(updates > 1);
+    bool allCovered = true;
+    for (const Vec2& a : agents)
+        allCovered = allCovered && nav.CanReachGoal(a);
+    CHECK(allCovered);
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
