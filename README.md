@@ -6,7 +6,7 @@ goal moves or walls are drawn.
 
 <p align="center"><img src="docs/hero.gif" width="480" alt="6,000 agents on the Badlands map; each time the goal moves, the crowd splits over several longer but emptier routes instead of jamming the shortest one"></p>
 
-Based on Elijah Emerson's
+Inspired by Elijah Emerson's
 [Crowd Pathfinding and Steering Using Flow Field Tiles](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf)
 (Game AI Pro, 2013), the technique behind *Supreme Commander 2*.
 [Build and run](#build-and-run) is at the bottom.
@@ -61,7 +61,11 @@ In the active sectors only, every cell gets its walking distance to the goal: th
 
 It grows outward from the goal like Dijkstra, but uses the **fast marching method**: each cell is
 solved from a horizontal and a vertical neighbour together, like a round wave front. Distances come
-out right in every direction, not only the 8 grid directions, which keeps agents from zigzagging.
+out close to straight-line distance in every direction (within a few percent), not only the 8 grid
+directions, which keeps agents from zigzagging.
+
+When agents walk into sectors that aren't in the field yet, the wave simply continues into them
+instead of starting over.
 
 <p align="center">
   <img src="docs/corridor.png" width="380" alt="The heat field for one agent: only the sectors on its route are computed">
@@ -83,16 +87,15 @@ drop up or down, so it can point in any direction.
 
 <p align="center"><img src="docs/flowfield.png" width="600" alt="The flow field around the goal on the Badlands map"></p>
 
-Two finishing touches:
-
-- **Line of sight:** cells that can see the goal point straight at it.
-- **Blending:** agents mix the arrows of the four nearest cells, so they turn smoothly.
+Agents mix the arrows of the four nearest cells, so they turn smoothly.
 
 ## Moving the agents
 
-Every frame, each agent steers toward its arrow, slows near the goal, pushes apart from agents it
-overlaps and slides along walls. Neighbours are found with a grid of buckets, re-sorted every
-frame with a counting sort.
+The simulation runs in fixed 60 Hz steps, so the crowd behaves the same at any frame rate. Each
+step, every agent steers toward its arrow, pushes apart from agents it overlaps and slides along
+walls. Agents that reach the goal, or bump into one that already arrived, stop there, so the crowd
+settles around the goal. Neighbours are found with a grid of buckets, re-sorted every step with a
+counting sort.
 
 ## Avoiding traffic jams
 
@@ -127,8 +130,9 @@ changes in the wait are ignored.
 
 ## Changing the world
 
-Drawing a wall bumps the grid's revision. The navigator rebuilds portals and edges and agents get
-new routes the next frame, in well under a millisecond on the Badlands map.
+Drawing a wall bumps the grid's revision. The navigator rebuilds portals and edges, rebuilds the
+field the same frame and re-plans routes in the background, so a shortcut you open gets used.
+Queues are kept while you draw.
 
 ## Performance
 
@@ -137,11 +141,12 @@ every 3 seconds, on one desktop CPU core.
 
 | | Time per frame |
 | --- | --- |
-| Pathfinding (routes, fields, queues) | about 2 ms |
-| Crowd movement and collisions | about 2 ms |
+| Pathfinding (routes, fields, queues) | about 1.5 ms |
+| Crowd movement and collisions | about 3.5 ms |
 
-The slowest frames (20 to 30 ms) are right after the goal moves, when most of the field is
-rebuilt.
+The slowest frames (about 20 ms) are right after the goal moves, when the field is rebuilt.
+All work budgets count work (route lookups, cells), not milliseconds, so a run is the same on
+every machine.
 
 ## Build and run
 
@@ -207,7 +212,7 @@ docs/       the images in this README
 
 Version 1 (January 2023) was a research assignment for Gameplay Programming at DAE (Howest), built
 inside the course framework. Version 2 is a standalone rewrite with routing over portals, fast
-marching, line of sight, smooth steering, queues at bottlenecks, live wall editing, tests and a
+marching, smooth steering, queues at bottlenecks, live wall editing, tests and a
 benchmark. The original code is in the git history.
 
 ## Sources
@@ -216,3 +221,7 @@ benchmark. The original code is in the git history.
 - J. A. Sethian, the fast marching method, 1996
 - A. Treuille, S. Cooper and Z. Popović, Continuum Crowds, SIGGRAPH 2006
 - [Talk on flow fields](https://www.youtube.com/watch?v=ZJZu3zLMYAc)
+
+## License
+
+[MIT](LICENSE)
